@@ -264,7 +264,9 @@ public static class EngineAcquisitionService
                 var build = BuiltInInstallation.ReadPolyBuild(exe) ?? throw new InvalidDataException("PolyStrata 发布缺少可读 BUILD.json。");
                 var releaseVersion = release.Tag.TrimStart('v', 'V');
                 var baseVersion = System.Text.RegularExpressions.Regex.Replace(releaseVersion, @"-poly\.\d+(?:[.-][A-Za-z0-9]+)*$", "");
-                if (build.Version != releaseVersion && build.Version != baseVersion)
+                var cmakeVersion = BuiltInInstallation.ReadPolyEngineVersionFromCmake(staging);
+                if (build.Version != releaseVersion && build.Version != baseVersion &&
+                    (cmakeVersion == null || build.Version != cmakeVersion))
                     throw new InvalidDataException($"PolyStrata BUILD.version {build.Version ?? "未知"} 与发布 {release.Tag} 不一致；不会伪改 BUILD.json。");
                 if (build.Backend is not (null or "cuda") || build.CudaVersion == null)
                     throw new InvalidDataException("PolyStrata 下载不是可识别的官方 CUDA 发布；不会将 HIP/手工构建伪装成 CUDA。");
@@ -277,7 +279,8 @@ public static class EngineAcquisitionService
                 if (driverCuda <= 0 || !Version.TryParse(cudaVersion, out var requiredCuda) ||
                     !Version.TryParse(driverCuda.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), out var driverVersion) || requiredCuda > driverVersion)
                     throw new InvalidDataException($"PolyStrata 发布需要 CUDA {cudaVersion}，本机 driver 支持 {driverCuda}；先修复/升级 driver，安装未提交。");
-                var setup = Path.Combine(staging, "setup.py");
+                var stagedSourceRoot = BuiltInInstallation.ResolvePolySourceRoot(staging);
+                var setup = Path.Combine(stagedSourceRoot, "setup.py");
                 if (!File.Exists(setup) || new FileInfo(setup).Length > (2 << 20))
                     throw new InvalidDataException("PolyStrata 同版本源码缺少有界可读 setup.py，不能确定其 CUDA wheel pins。");
                 runtimePins = BuiltInInstallation.ParseCudaWheelPins(await File.ReadAllTextAsync(setup, ct).ConfigureAwait(false), cudaVersion);
@@ -293,7 +296,7 @@ public static class EngineAcquisitionService
                     await ExtractRuntimeDllsAsync(archive, stagedEngineDir, log, ct).ConfigureAwait(false);
                 }
                 foreach (var required in new[] { "serve/server.py", "requirements.txt", "tools/strata_tokenizer.py", "tools/gguf_reader.py" })
-                    if (!File.Exists(Path.Combine(staging, required))) throw new InvalidDataException("PolyStrata 同发布源码不完整：" + required);
+                    if (!File.Exists(Path.Combine(stagedSourceRoot, required))) throw new InvalidDataException("PolyStrata 同发布源码不完整：" + required);
                 if (!File.Exists(Path.Combine(stagedEngineDir, "strata-vision.exe"))) throw new InvalidDataException("PolyStrata 发布缺少配套 strata-vision.exe。");
             }
             if (cudaVersion == null) throw new InvalidDataException("无法确定引擎发布的匹配 CUDA 运行库版本。");
@@ -319,8 +322,9 @@ public static class EngineAcquisitionService
             string? privatePython = null;
             if (plan.BackendId == "polystrata")
             {
-                paths["serveRoot"] = target;
-                privatePython = await PreparePrivatePythonAsync(target, config, log, ct).ConfigureAwait(false);
+                var finalServeRoot = BuiltInInstallation.ResolvePolySourceRoot(target);
+                paths["serveRoot"] = finalServeRoot;
+                privatePython = await PreparePrivatePythonAsync(target, finalServeRoot, config, log, ct).ConfigureAwait(false);
                 if (privatePython != null) paths["pythonPath"] = privatePython;
             }
             var executableDigest = await EngineDownloadService.Sha256Async(executable, ct).ConfigureAwait(false);
@@ -371,7 +375,7 @@ public static class EngineAcquisitionService
         }
     }
 
-    private static async Task<string?> PreparePrivatePythonAsync(string packageRoot, ManagerConfig config, ILogSink log, CancellationToken ct)
+    private static async Task<string?> PreparePrivatePythonAsync(string packageRoot, string serveRoot, ManagerConfig config, ILogSink log, CancellationToken ct)
     {
         var settings = config.Engines.GetValueOrDefault("polystrata");
         var configured = settings?.Parameters.GetValueOrDefault("pythonPath");
@@ -383,7 +387,7 @@ public static class EngineAcquisitionService
         if (!string.IsNullOrWhiteSpace(configured) && !wasPrivate)
         {
             // An explicit user interpreter is never pip-upgraded or repointed by an engine update.
-            var problem = await BuiltInInstallation.ValidatePythonAsync(configured, packageRoot, ct).ConfigureAwait(false);
+            var problem = await BuiltInInstallation.ValidatePythonAsync(configured, serveRoot, ct).ConfigureAwait(false);
             if (problem != null) throw new InvalidDataException("保留用户指定 Python，但它不能运行新发布；请手动修复依赖或清空 pythonPath：" + problem);
             log.Write("保留已验证的用户指定 Python：" + configured);
             return null;
@@ -402,7 +406,7 @@ public static class EngineAcquisitionService
         if (created.ExitCode != 0) throw new IOException("私有 venv 创建失败：" + created.Output);
         var pythonExe = Path.Combine(venv, "Scripts", "python.exe");
         if (!File.Exists(pythonExe)) throw new IOException("私有 venv 未提供 python.exe。");
-        var requirements = Path.Combine(packageRoot, "requirements.txt");
+        var requirements = Path.Combine(serveRoot, "requirements.txt");
         if (!File.Exists(requirements) || new FileInfo(requirements).Length > (1 << 20))
             throw new InvalidDataException("同发布 requirements.txt 缺失或异常过大，不能猜测依赖。");
         var pip = BuiltInInstallation.CreateProbeStart(pythonExe, "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
@@ -411,7 +415,7 @@ public static class EngineAcquisitionService
         log.Write("安装该 PolyStrata 发布的 pinned requirements（仅新版本私有 venv）。");
         var installed = await SetupProcessRunner(pip, TimeSpan.FromMinutes(20), ct).ConfigureAwait(false);
         if (installed.ExitCode != 0) throw new IOException("私有 venv 依赖安装失败：" + installed.Output);
-        var problemAfter = await BuiltInInstallation.ValidatePythonAsync(pythonExe, packageRoot, ct).ConfigureAwait(false);
+        var problemAfter = await BuiltInInstallation.ValidatePythonAsync(pythonExe, serveRoot, ct).ConfigureAwait(false);
         if (problemAfter != null) throw new InvalidDataException(problemAfter);
         return pythonExe;
     }
@@ -504,8 +508,7 @@ public static class EngineAcquisitionService
             ct.ThrowIfCancellationRequested();
             var name = prefix == null ? names[i] : names[i][prefix.Length..];
             if (name.Length == 0) continue;
-            if (runtimeSourceOnly && !name.StartsWith("serve/", StringComparison.Ordinal) && !name.StartsWith("tools/", StringComparison.Ordinal) &&
-                name is not ("requirements.txt" or "setup.py" or "LICENSE" or "LICENSE.md" or "LICENSE.txt" or "NOTICE" or "CMakeLists.txt")) continue;
+            if (runtimeSourceOnly && !IsRuntimeSourceEntry(name)) continue;
             var target = Path.GetFullPath(Path.Combine(root, name));
             if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                 !targets.Add(target.TrimEnd(Path.DirectorySeparatorChar))) throw new IOException("压缩包越界或重复路径：" + name);
@@ -528,6 +531,18 @@ public static class EngineAcquisitionService
         log.Write($"已安全解压 {count} 个文件到本次新版本目录 {root}（不覆盖现有文件）。");
         return count;
     }
+
+    private static bool IsRuntimeSourceEntry(string name) =>
+        name.StartsWith("serve/", StringComparison.Ordinal) ||
+        name.StartsWith("tools/", StringComparison.Ordinal) ||
+        name.StartsWith("terminal/serve/", StringComparison.Ordinal) ||
+        name.StartsWith("terminal/tools/", StringComparison.Ordinal) ||
+        name.StartsWith("terminal/strata_control/", StringComparison.Ordinal) ||
+        name.StartsWith("terminal/strata_cli/", StringComparison.Ordinal) ||
+        (name.StartsWith("terminal/data/", StringComparison.Ordinal) && !name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) ||
+        name is "requirements.txt" or "setup.py" or "terminal/requirements.txt" or "terminal/setup.py" or
+            "terminal/polystrata.py" or "terminal/strata.py" or
+            "engine/CMakeLists.txt" or "LICENSE" or "LICENSE.md" or "LICENSE.txt" or "NOTICE" or "CMakeLists.txt";
 
     private static async Task ExtractRuntimeDllsAsync(string archive, string destination, ILogSink log, CancellationToken ct)
     {

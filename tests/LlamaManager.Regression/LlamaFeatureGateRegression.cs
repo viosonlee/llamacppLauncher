@@ -7,8 +7,8 @@ internal static class LlamaFeatureGateRegression
 {
     public static async Task RunCapabilitiesAsync()
     {
-        const string help = "--moe-cache-mib N\n--moe-cache-cpu-share F\n-ctk TYPE -ctv TYPE f16 q8_0 f8_e4m3";
-        LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 512 --moe-cache-cpu-share 0.5 -ctk f8_e4m3 --n-cpu-moe 22", help);
+        const string help = "--moe-cache-mib N\n--moe-cache-cpu-share F\n-ctk TYPE -ctv TYPE f16 q8_0 f8_e4m3\n--ui-agent\n--media-allow-private-urls";
+        LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 512 --moe-cache-cpu-share 0.5 -ctk f8_e4m3 --n-cpu-moe 22 --ui-agent --media-allow-private-urls", help);
         LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib=0 --moe-cache-cpu-share=0", help);
         LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 512 -sm tensor --split-mode layer", help);
         Throws<ArgumentException>(() => LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 512 --split-mode layer -sm tensor", help));
@@ -16,6 +16,10 @@ internal static class LlamaFeatureGateRegression
         Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 0", "old help"));
         Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("--moe-cache-mib 512", "--moe-cache-mib-extra"));
         Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("-ctv f8_e4m3", "f16 q8_0"));
+        Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("--defrag-thold 0.1", help));
+        LlamaCppFeatureGate.ValidateCapabilities("--defrag-thold 0.1", help + "\n--defrag-thold N");
+        Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("--ui-agent", "old help"));
+        Throws<NotSupportedException>(() => LlamaCppFeatureGate.ValidateCapabilities("--media-allow-private-urls", "old help"));
         foreach (var args in new[] { "--moe-cache-mib -1", "--moe-cache-mib nope", "--moe-cache-cpu-share NaN", "--moe-cache-cpu-share 1.01", "--moe-cache-mib 512 -sm tensor" })
             Throws<ArgumentException>(() => LlamaCppFeatureGate.ValidateCapabilities(args, help));
         // No new flags: no filesystem/native probe at all, including on an older optional backend.

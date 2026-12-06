@@ -35,7 +35,7 @@ public sealed class StrataBackend : IServerBackend
     public static readonly StrataEngineProfile PolyProfile = new(
         "polystrata",
         "PolyStrata (strata-poly)",
-        "基于 Strata 内核的 MoE 引擎（lookup/重复猜测 + 内置 MTP 草稿）；通过自带 HTTP 服务接入 agent。",
+        "基于 Strata 内核的多家族 MoE 引擎（Qwen4 / Qwen3.6 / Inkling 2 / Gemma 4；BasinKV 稀疏长上下文 + MTP / DFlash2 草稿）；通过自带 HTTP 服务接入 agent。",
         "engine-poly", "strata-poly.exe", "qwen35moe");
 
     public static readonly StrataEngineProfile KvmemProfile = new(
@@ -85,20 +85,22 @@ public sealed class StrataBackend : IServerBackend
             Help: "【尾部跳过】\n• 作用：显存外、且在一个窗口内每个 token 都排在第 N+1 位或更后的专家被直接跳过（--tail-skip）。\n• 为什么能快：被跳过的是本来也进不了显存、命中率最低的那批专家，省掉了它们的搬运和计算。\n• 代价：答案会略有变化（官方原文：the answers move a little）。\n• 默认 0（不跳过）；项目自带的安装脚本给 Qwen3.6 家族设 6。\n• 建议：6 是质量与速度的平衡点；1 更快，但偏离更大。",
             RangeHint: "0–64，推荐 6（质量优先）或 1（速度优先）"));
         list.Add(new("kv", "KV 缓存格式", "基本", ParamType.Choice, "",
-            "注意力缓存的存储格式（--kv）。q8_0 把 KV 显存减半；int8/int8k 适用于 Gemma 4。",
-            Help: "【KV 缓存格式】\n• 作用：K/V 注意力缓存的格式（--kv）。\n• 默认（fp16）：精度最高，引擎不传该参数。\n• q8_0：显存约为一半，答案略有差异；省下的显存会给专家缓存，长上下文时解码更快（限 qwen35moe 家族）。\n• int8 / int8k：Gemma 4 系列专用，int8k 仅压缩 Key 缓存。",
+            "注意力缓存的存储格式（--kv）。q8_0/fp8 约减半 KV 显存；q4_0 适合流式；int8/int8k 适用 Gemma 4。开启 BasinKV 时自动忽略此项。",
+            Help: "【KV 缓存格式】\n• 作用：K/V 注意力缓存的格式（--kv）。\n• 默认（fp16）：精度最高，引擎不传该参数。\n• q8_0：显存约为一半，答案略有差异；省下的显存会给专家缓存（qwen35moe / Inkling 2 CUDA 支持）。\n• q4_0：4-bit ggml KV 缓存，配合流式 KV 减少约 47% 主机内存与 PCIe 传输。\n• fp8：Inkling 2 专用 8-bit KV 缓存，32K 上下文下可再省约 0.7 GB 显存。\n• int8 / int8k：Gemma 4 系列专用，int8k 仅压缩 Key 缓存。\n• 注意：启用 BasinKV（--basinkv）时由 BasinKV 自管 FP16 热区与内存分层，本参数自动跳过。",
             Choices:
             [
                 new ParamChoice("", "默认（fp16）", "引擎默认，精度最高。", Recommended: true),
                 new ParamChoice("fp16", "fp16", "显式指定全精度。"),
-                new ParamChoice("q8_0", "q8_0（KV 减半）", "qwen35moe 家族支持；长上下文更省显存。"),
+                new ParamChoice("q8_0", "q8_0（KV 减半）", "qwen35moe / Inkling 2 CUDA 支持；长上下文更省显存。"),
+                new ParamChoice("q4_0", "q4_0（4-bit KV）", "4-bit ggml KV，进一步缩减流式 KV 主机占用。"),
+                new ParamChoice("fp8", "fp8（Inkling 2）", "Inkling 2 8-bit KV 缓存，32K 省约 0.7 GB 显存。"),
                 new ParamChoice("int8", "int8（Gemma 4）", "Gemma 4 系列专用，KV 均使用 int8。"),
                 new ParamChoice("int8k", "int8k（Gemma 4 仅键）", "Gemma 4 系列专用，仅 Key 缓存使用 int8。"),
             ]));
         list.Add(new("cacheBias", "显存专家路由偏置", "基本", ParamType.Decimal, "0",
-            "给已在显存内的专家加路由偏置（--cache-bias），减少跨内存取专家。仅 qwen35moe 家族有效，0 为关闭。", 0, 2,
-            Help: "【显存专家路由偏置】\n• 作用：设置 --cache-bias F，token 逐个生成时，路由器给已在显存内的专家加分，偏向选用无需跨 PCIe 搬运的专家（权重仍是路由器原始值）。\n• 效果：官方实测 12 GB 显存下解码 196 → 234 tok/s；128 步贪心采样里 121–126 步 top token 不变，答案略有变化。\n• 适用：仅 qwen35moe 家族（Qwen3.6、Tiel Coder、Ornith 等）。\n• 建议：0.3–0.5 起试；显存外专家越多（小显存显卡）收益越大。\n• 默认 0：关闭。",
-            RangeHint: "0–2，推荐 0.5", Unit: "F"));
+            "给已在显存内的专家加路由偏置（--cache-bias），减少跨内存取专家。支持 qwen35moe、qwen4exp 与 Inkling 2，0 为关闭。", 0, 2,
+            Help: "【显存专家路由偏置】\n• 作用：设置 --cache-bias F，token 逐个生成时，路由器给已在显存内的专家加分，偏向选用无需跨 PCIe 搬运的专家（权重仍是路由器原始值）。\n• 效果：显存外专家越多（小显存显卡）解码加速越显著。\n• 适用：qwen35moe（Qwen3.6、Tiel Coder 等）、qwen4exp（Qwen4-35B-A3B 等）与 Inkling 2 家族。\n• 建议：0.3–0.6 起试；实测 Qwen4 上 1.0 以上可能影响工具调用准确度，0.6 可兼顾高准确率与明显提速。\n• 默认 0：关闭。",
+            RangeHint: "0–2，推荐 0.5–0.6", Unit: "F"));
         list.Add(new("conversationCache", "对话驻留缓存", "基本", ParamType.Choice, "",
             "把暂停的对话驻留在内存（--conversation-cache-mib），多会话切换无需重新读取提示词。",
             Help: "【对话驻留缓存】\n• 作用：设置 --conversation-cache-mib，把暂停中的对话状态驻留在物理内存，切回时无需重新预填充。\n• 适用场景：多个 agent 工具（pi / Claude Code 等）共用同一服务端口、来回切换对话时直接有感。\n• auto：按模型加载后的空闲内存自动分配（40%，上限 8192 MiB，空闲不足 1024 MiB 时关闭）。\n• 固定值：显式指定驻留缓存的 MiB 数。\n• 默认（关闭）：引擎行为不变。",
@@ -138,10 +140,137 @@ public sealed class StrataBackend : IServerBackend
         list.Add(new("mmproj", "视觉投影 (mmproj)", "视觉 / 多模态", ParamType.FilePath, "",
             "多模态视觉投影模型文件（如 mmproj-Q8_0.gguf）。设置后由 strata-vision 伴生服务提供图像理解。",
             Help: "【视觉投影 (mmproj)】\n• 作用：指定多模态视觉投影模型文件（如 mmproj-Q8_0.gguf）。\n• 原理：Strata 引擎会启动同目录下的 strata-vision.exe 视觉伴生服务，将图片编码为特征嵌入，使大模型具备多模态识图问答能力。\n• 留空：不启动视觉编码器。"));
-        list.Add(new("draftModel", "草稿 / MTP 模型", "高级", ParamType.FilePath, "",
-            "外部草稿或 MTP 模型文件（--draft-model，如 mtp-*.gguf）。当主模型未内置草稿头时使用。",
-            Help: "【草稿 / MTP 模型】\n• 作用：为 strata-poly 指定外部草稿权重文件（--draft-model）。\n• 适用：模型本身未内置 MTP 块、但附带独立的 mtp-*.gguf 文件时。\n• 留空：使用内置草稿块或不使用外部草稿。",
+        list.Add(new("draftModel", "草稿 / MTP / DFlash2 模型", "高级", ParamType.FilePath, "",
+            "外部草稿模型路径（--draft-model）：支持 mtp-*.gguf / dspark-*.gguf，以及 Qwen4 / Inkling DFlash2 的 .safetensors 文件或目录。",
+            Help: "【草稿 / MTP / DFlash2 模型】\n• 作用：为 strata-poly 指定外部草稿权重文件或目录（--draft-model）。\n• 适用：\n  1) GGUF 外部草稿（mtp-*.gguf / dspark-*.gguf）；\n  2) Qwen4 / Inkling 2 DFlash2（model.safetensors 或包含 config.json + model.safetensors 的目录）。\n• 留空：使用模型内置 MTP 块或不使用外部草稿。",
             Advanced: true));
+
+        if (!IsKvmem)
+        {
+            const string basinGroup = "长上下文 (BasinKV)";
+            list.Add(new("basinkv", "启用 BasinKV 稀疏长上下文", basinGroup, ParamType.Boolean, "0",
+                "开启 --basinkv：显存仅留固定 FP16 热区，完整 KV 历史放入锁页内存并通过 GPU 块摘要索引预取（支持 Qwen4 / Qwen3.6）。",
+                Help: "【BasinKV 稀疏长上下文卸载】\n• 作用：传递 --basinkv（支持 qwen4exp / qwen35moe / clover_moe）。\n• 效果：6–8 GB 小显存卡可锁定显存峰值，在 32K–256K 超长上下文下避免爆显存并保持高预填充速度。\n• 注意：开启后由 BasinKV 自管 FP16 热区与主机量化层，原「KV 缓存格式 (--kv)」将自动忽略。"));
+            list.Add(new("basinkvResident", "BasinKV 显存热区", basinGroup, ParamType.Integer, "",
+                "每层常驻显存的 FP16 热区 Token 数（--basinkv-resident，必须为 256 的倍数且 >= 256）；留空默认 2048。", 256, 65536,
+                VisibleWhen: "param.basinkv", Unit: "tokens", RangeHint: "256–65536，256 对齐，默认 2048", MultipleOf: 256, Advanced: true));
+            list.Add(new("basinkvCap", "BasinKV 步进冷块上限", basinGroup, ParamType.Integer, "",
+                "每步每个 KV 头最多取回的冷块数（--basinkv-cap，1–64）；留空默认 8。", 1, 64,
+                VisibleWhen: "param.basinkv", RangeHint: "1–64，默认 8", Advanced: true));
+            list.Add(new("basinkvIndex", "BasinKV GPU 块索引", basinGroup, ParamType.Choice, "",
+                "BasinKV 的 GPU 块摘要索引算法（--basinkv-index）；留空默认 quest。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（quest）", "INT8 缩放框摘要索引（默认）。", Recommended: true),
+                    new ParamChoice("quest", "quest（INT8 缩放框）"),
+                    new ParamChoice("sphere", "sphere（WHT INT4 球面索引）"),
+                ],
+                VisibleWhen: "param.basinkv", Advanced: true));
+            list.Add(new("basinkvKvQuant", "BasinKV 内存历史量化", basinGroup, ParamType.Choice, "",
+                "BasinKV 主机锁页内存里的历史 KV 存储格式（--basinkv-kv-quant）；留空默认 int8。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（int8）", "主机历史使用 INT8 存储（精度更高）。", Recommended: true),
+                    new ParamChoice("int8", "int8"),
+                    new ParamChoice("wht_int4", "wht_int4（4-bit 省内存）"),
+                ],
+                VisibleWhen: "param.basinkv", Advanced: true));
+            list.Add(new("drafting", "草稿策略 (drafting)", "高级", ParamType.Choice, "",
+                "控制 serve.server 如何调度内置 MTP 或外挂 DFlash2 草稿（写入 runconfig.drafting）；留空由引擎默认。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（引擎决定）", "不写入 runconfig，由服务默认策略决定。", Recommended: true),
+                    new ParamChoice("auto", "auto（自动择优）"),
+                    new ParamChoice("mtp", "mtp（强制使用内置 MTP）"),
+                    new ParamChoice("dflash2", "dflash2（使用外挂 DFlash2）"),
+                    new ParamChoice("off", "off（关闭草稿解码）"),
+                ],
+                Help: "【草稿策略】\n• auto：显存/参数允许时自动选择最佳草稿。\n• mtp：强制使用模型内置 MTP（若填写了 DFlash2 外挂模型会自动剥离）。\n• dflash2：配合「草稿 / MTP / DFlash2 模型」使用外部 DFlash2 加速。\n• off：关闭草稿解码（等价注入 --no-draft）。",
+                Advanced: true));
+            list.Add(new("batchMtp", "并发 MTP 草稿解码", "高级", ParamType.Boolean, "0",
+                "并发多请求时为每个槽位开启内置 MTP 草稿解码（--batch-mtp）。",
+                Help: "【并发 MTP 草稿解码】\n• 作用：启用 --batch-mtp，在并发大于 1 且模型自带 MTP 头时保持草稿加速。",
+                Advanced: true));
+            list.Add(new("ramExpertsMib", "内存冷专家缓存上限", "高级", ParamType.Integer, "",
+                "固定保留在 RAM 里的显存外专家容量（--ram-experts-mib）。-1 映射全部，正数限制 MiB 上限，留空由引擎按可用内存自动决定。", -1, 524288,
+                Help: "【内存冷专家缓存上限】\n• 作用：传递 --ram-experts-mib N。\n• 留空：引擎自动估算（可用内存充裕时全留 RAM，紧张时留出 4 GiB 余量）。\n• -1：将全部显存外专家映射进 RAM。\n• 正整数（如 8192）：限制常驻 RAM 的冷专家上限，其余通过系统文件缓存按需读取。",
+                Unit: "MiB", RangeHint: "-1 或正整数 MiB，留空自动", Advanced: true));
+            list.Add(new("lockExperts", "锁定 RAM 冷专家防换出", "高级", ParamType.Boolean, "0",
+                "开启 --lock-experts：把 RAM 冷专家池锁页固定，防止 Windows 在内存吃紧时换出到页面文件或被其他程序挤占。",
+                Help: "【锁定 RAM 冷专家防换出】\n• 作用：传递 --lock-experts（PolyStrata Windows 稳定性保护）。\n• 建议：在 24–32 GB 内存上长时间挂机时开启，配合「内存冷专家缓存上限」可限制锁页大小。",
+                Advanced: true));
+            list.Add(new("coldLut", "冷专家 T-MAC LUT 重排", "高级", ParamType.Boolean, "0",
+                "开启 --cold-lut：载入时将 RAM 常驻冷专家重排为 T-MAC 位平面 LUT 格式以加速 CPU 计算。",
+                Help: "【冷专家 T-MAC LUT 重排】\n• 作用：传递 --cold-lut，用少量载入准备时间换取 CPU 侧冷专家推理加速。",
+                Advanced: true));
+            list.Add(new("vramPool", "启动预占完整显存池 (--vram-pool)", "高级", ParamType.Boolean, "0",
+                "开启 --vram-pool：载入时一次性声明除去显存预留外的所有可用显存，防止长提示词临时峰值触发永久缩减专家缓存。",
+                Help: "【启动预占完整显存池】\n• 作用：传递 --vram-pool。\n• 适用：Windows 小显存显卡（如 6 GB）。首次长请求临时演算缓冲区可能触发 DXGI 压力保护导致专家缓存被永久缩容且不再恢复，配合合理的「提示词批大小」开启可显著提高常驻显存专家数量。",
+                Advanced: true));
+            list.Add(new("promptBatch", "提示词批大小 (--prompt-batch)", "高级", ParamType.Integer, "",
+                "单批评估的提示词 token 上限（--prompt-batch N），留空使用引擎默认 1024。小显存推荐 512。", 1, 8192,
+                Help: "【提示词批大小】\n• 作用：传递 --prompt-batch N，限制单次前向评估的提示词 token 数（默认 1024，临时草稿缓冲区随批大小成比例增长）。\n• 建议：6 GB 显存显卡推荐 512，可将首次请求峰值缓冲区减半、保留更多显存给 MoE 专家，同时保持约 225–250 tok/s 预填充速度。",
+                Unit: "tokens", RangeHint: "1–8192，6 GB 推荐 512", Advanced: true));
+            list.Add(new("deferRank", "CPU 专家异步延后 (defer-rank)", "高级", ParamType.Integer, "",
+                "异步计算显存外 CPU 专家（--defer-rank N）。-1 关闭，0 延后全部 CPU 未命中，留空保持引擎默认。", -1, 64,
+                Help: "【CPU 专家异步延后】\n• 作用：传递 --defer-rank N，当路由排名 >= N 的冷专家在 CPU 计算时，与显卡计算下一层并行并随后合并。\n• 留空：默认策略；-1：彻底关闭；0：延后所有 CPU 未命中。",
+                RangeHint: "-1（关闭）或 0–64，留空默认", Advanced: true));
+            list.Add(new("attnRequant", "注意力权重量化 (小显存)", "高级", ParamType.Choice, "",
+                "小显存显卡可选将注意力矩阵重编码为低位宽以减少每步读取字节（--attn-requant）。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（不开启）", "保持原始注意力权重精度。", Recommended: true),
+                    new ParamChoice("q5_k", "q5_k（5-bit，Inkling 2 小显存推荐）", "降低每 token 读取带宽，略微影响输出一致性。"),
+                    new ParamChoice("q6_k", "q6_k（6-bit）", "温和压缩注意力权重。"),
+                    new ParamChoice("q5_0", "q5_0（5-bit）", "5-bit 注意力权重重编码。"),
+                    new ParamChoice("q4_0", "q4_0（4-bit）", "更激进压缩注意力权重。"),
+                    new ParamChoice("iq4_nl", "iq4_nl（4-bit）", "4-bit 非线性注意力重编码。"),
+                ],
+                Help: "【注意力权重量化】\n• 作用：传递 --attn-requant（如 q5_k），常与 --loop-bf16 和 --tail-skip 搭配提升小显存卡上的 Inkling 2 Mini 解码速度。",
+                Advanced: true));
+            list.Add(new("loopBf16", "Loop 控制器 BF16", "高级", ParamType.Boolean, "0",
+                "将循环层控制器转为 BF16 计算以节省显存带宽（--loop-bf16，Inkling 2 小显存适用）。",
+                Help: "【Loop 控制器 BF16】\n• 作用：传递 --loop-bf16，将 Inkling 2 循环层控制器从 FP32 降为 BF16。",
+                Advanced: true));
+            list.Add(new("loopcdHidden", "LoopCD 隐状态外推", "高级", ParamType.Decimal, "",
+                "Inkling 2 Mini 可选循环隐藏层外推系数（--loopcd-hidden，0–1）；留空不传（默认关闭）。", 0, 1,
+                Help: "【LoopCD 隐状态外推】\n• 作用：传递 --loopcd-hidden F（0–1，如 0.2），用于低思考预算或 Q2_K_XL 下的循环外推增强；留空不传。",
+                RangeHint: "0–1（小数），留空不传", Advanced: true));
+            list.Add(new("reasoningEffort", "思考强度 (reasoning_effort)", "高级", ParamType.Choice, "",
+                "设置 Qwen4 / Qwen3.6 / Inkling 2 等模型的默认 reasoning_effort；留空跟随模型或客户端请求。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（跟随模型/请求）", "不写入 runconfig，由模型默认或请求指定。", Recommended: true),
+                    new ParamChoice("off", "off（Qwen4 关闭思考）"),
+                    new ParamChoice("none", "none（0）"),
+                    new ParamChoice("minimal", "minimal（0.1）"),
+                    new ParamChoice("low", "low（0.2）"),
+                    new ParamChoice("medium", "medium（0.4 / 中）"),
+                    new ParamChoice("high", "high（0.9 / 高）"),
+                    new ParamChoice("xhigh", "xhigh（Qwen4 最高 / Inkling 0.99）"),
+                    new ParamChoice("max", "max（Hy4 / Inkling 最高）"),
+                ],
+                Help: "【思考强度】\n• 作用：在 strata-runconfig.json 中设置 reasoning_effort（Inkling 2 也支持填 0–0.99 小数）。\n• Qwen4 支持：off / none / low / medium / high / xhigh。\n• Qwen3.6 支持：none / low / medium / high。",
+                Editable: true, Advanced: true));
+            list.Add(new("warmStart", "系统提示词热启动", "高级", ParamType.Boolean, "0",
+                "持久化系统提示词与工具前缀状态（warm_start），新对话/重启后显著降低首字延迟。",
+                Help: "【系统提示词热启动】\n• 作用：写入 \"warm_start\": true，在首次读取系统提示词后持久化前缀缓存。",
+                Advanced: true));
+            list.Add(new("fitMaxTokens", "自适应最大输出", "高级", ParamType.Choice, "",
+                "当 prompt + max_tokens 超出上下文时，自动缩短 max_tokens 还是像 llama.cpp 一样返回 400。",
+                Choices:
+                [
+                    new ParamChoice("", "默认（引擎决定）", "不写入 runconfig，由 PolyStrata 默认策略决定。", Recommended: true),
+                    new ParamChoice("1", "开启（自动缩短）"),
+                    new ParamChoice("0", "关闭（严格返回 400）"),
+                ],
+                Help: "【自适应最大输出】\n• 作用：写入 fit_max_tokens，避免请求较大 max_tokens 时直接报 400。",
+                Advanced: true));
+            list.Add(new("idleUnloadSeconds", "空闲自动卸载 (秒)", "高级", ParamType.Integer, "",
+                "无请求超过指定秒数后自动卸载模型释放显存（idle_unload_s）；留空不卸载。", 0, 86400,
+                Help: "【空闲自动卸载】\n• 作用：写入 idle_unload_s，空闲超时后释放 GPU 显存，下次请求时重新载入。",
+                Unit: "秒", RangeHint: "0–86400，留空不启用", Advanced: true));
+        }
 
         if (IsKvmem)
         {
@@ -340,6 +469,8 @@ public sealed class StrataBackend : IServerBackend
                 TokenizerDir(request.Config, _profile.Id, model),
                 Param(request.Config, _profile.Id, "pythonPath") ?? request.Config.Strata.PythonPath, log.Write, ct).ConfigureAwait(false);
         log.Write("分词表：" + tokenizer);
+        if (!IsKvmem && !CudaService.CachedTotalVramMb.HasValue)
+            _ = await CudaService.DetectAsync(model).ConfigureAwait(false);
         var plan = BuildLaunch(request, tokenizer);
         // Materialize generated files (the runconfig) before launching.
         foreach (var (path, content) in plan.GeneratedFiles)
@@ -424,6 +555,7 @@ public sealed class StrataBackend : IServerBackend
             try { await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
             catch (OperationCanceledException ex) { throw new InvalidOperationException("引擎进程尚未退出，保留运行记录。", ex); }
         }
+        StopOrphanedVisionProcesses(session.ExecutablePath);
         ConfigService.ClearSessionSlotIfMatches(_profile.Id, ToServerSession(session));
     }
 
@@ -491,10 +623,10 @@ public sealed class StrataBackend : IServerBackend
         if (reserve > 0) { args.Add("--vram-reserve-mib"); args.Add(reserve.ToString()); }
         if (tailSkip > 0) { args.Add("--tail-skip"); args.Add(tailSkip.ToString()); }
         if (threads > 0) { args.Add("--threads"); args.Add(threads.ToString()); }
-        // KV format: only qwen35moe accepts q8_0; the engine refuses it for other families,
-        // so the panel documents the limit and an empty value keeps the engine default.
+        var basinkvEnabled = !IsKvmem && Param(config, "basinkv") is "1" or "true" or "True";
+        // KV format: omitted when BasinKV is active because BasinKV owns its FP16 hot slab + quantized host tier.
         var kv = Param(config, "kv") ?? (IsKvmem ? "q8_0" : null);
-        if (kv is "fp16" or "q8_0" or "int8" or "int8k") { args.Add("--kv"); args.Add(kv); }
+        if (!basinkvEnabled && kv is "fp16" or "q8_0" or "q4_0" or "fp8" or "int8" or "int8k") { args.Add("--kv"); args.Add(kv); }
         // Router bias and the conversation park are opt-in (strata-poly defaults both off);
         // emit them only when the user chose a value, so older configs stay byte-identical.
         var cacheBias = Param(config, "cacheBias");
@@ -510,8 +642,83 @@ public sealed class StrataBackend : IServerBackend
             args.Add(conversationCache);
         }
         if (IsKvmem) KvmemParameters.Append(config, _profile.Id, context, args);
-        else if (Param(config, "kvmem") is "1" or "true" or "True")
-            throw new NotSupportedException("原版 PolyStrata 不支持 KVMem；请选择独立 KVMem 后端并配置完整包。");
+        else
+        {
+            if (Param(config, "kvmem") is "1" or "true" or "True")
+                throw new NotSupportedException("原版 PolyStrata 不支持 KVMem；请选择独立 KVMem 后端或启用 BasinKV（--basinkv）。");
+            if (basinkvEnabled)
+            {
+                args.Add("--basinkv");
+                var residentText = Param(config, "basinkvResident");
+                if (!string.IsNullOrWhiteSpace(residentText))
+                {
+                    if (!int.TryParse(residentText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var resident)
+                        || resident < 256 || resident > 65536 || resident % 256 != 0)
+                        throw new ArgumentException("BasinKV 显存热区 Token 数必须是 256–65536 之间且为 256 的倍数。");
+                    args.Add("--basinkv-resident");
+                    args.Add(resident.ToString(CultureInfo.InvariantCulture));
+                }
+                var capText = Param(config, "basinkvCap");
+                if (!string.IsNullOrWhiteSpace(capText))
+                {
+                    if (!int.TryParse(capText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var cap) || cap < 1 || cap > 64)
+                        throw new ArgumentException("BasinKV 步进冷块上限必须在 1–64 之间。");
+                    args.Add("--basinkv-cap");
+                    args.Add(cap.ToString(CultureInfo.InvariantCulture));
+                }
+                var index = Param(config, "basinkvIndex");
+                if (!string.IsNullOrWhiteSpace(index))
+                {
+                    if (index is not ("quest" or "sphere"))
+                        throw new ArgumentException("BasinKV GPU 块索引只支持 quest 或 sphere。");
+                    args.Add("--basinkv-index");
+                    args.Add(index);
+                }
+                var kvQuant = Param(config, "basinkvKvQuant");
+                if (!string.IsNullOrWhiteSpace(kvQuant))
+                {
+                    if (kvQuant is not ("int8" or "wht_int4"))
+                        throw new ArgumentException("BasinKV 内存历史量化只支持 int8 或 wht_int4。");
+                    args.Add("--basinkv-kv-quant");
+                    args.Add(kvQuant);
+                }
+            }
+            if (Param(config, "batchMtp") is "1" or "true" or "True")
+                args.Add("--batch-mtp");
+            if (Param(config, "vramPool") is "1" or "true" or "True")
+                args.Add("--vram-pool");
+            AddOptionalBoundedIntFlag(args, Param(config, "promptBatch"), "--prompt-batch", 1, 8192,
+                "提示词批大小 (--prompt-batch) 必须在 1–8192 之间。");
+            AddOptionalBoundedIntFlag(args, Param(config, "ramExpertsMib"), "--ram-experts-mib", 1, 524288,
+                "内存冷专家缓存上限必须为 -1 或 1–524288 之间的整数 MiB。", allowedSentinel: -1);
+            if (Param(config, "lockExperts") is "1" or "true" or "True")
+                args.Add("--lock-experts");
+            if (Param(config, "coldLut") is "1" or "true" or "True")
+                args.Add("--cold-lut");
+            AddOptionalBoundedIntFlag(args, Param(config, "deferRank"), "--defer-rank", -1, 64,
+                "CPU 专家异步延后排名必须在 -1–64 之间。");
+            var attnRequant = Param(config, "attnRequant");
+            if (attnRequant is "q5_k" or "q6_k" or "q5_0" or "q4_0" or "iq4_nl")
+            {
+                args.Add("--attn-requant");
+                args.Add(attnRequant);
+            }
+            if (Param(config, "loopBf16") is "1" or "true" or "True")
+                args.Add("--loop-bf16");
+            var loopcdText = Param(config, "loopcdHidden");
+            if (!string.IsNullOrWhiteSpace(loopcdText))
+            {
+                if (!double.TryParse(loopcdText.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var loopcd)
+                    || !double.IsFinite(loopcd) || loopcd < 0 || loopcd > 1)
+                    throw new ArgumentException("LoopCD 隐状态外推系数必须为 0–1 的有限小数。");
+                args.Add("--loopcd-hidden");
+                args.Add(loopcd.ToString("0.0######", CultureInfo.InvariantCulture));
+            }
+            // Upstream PolyStrata records hot expert frequency per model so VRAM keeps the most active experts.
+            args.Add("--expert-profile");
+            args.Add(Path.Combine(DataDir(_profile.Id, model), "expert-profile.txt"));
+        }
+        var detectedArch = !IsKvmem ? GgufService.TryReadShards(model)?.Architecture : null;
         var cfg = new Dictionary<string, object>
         {
             ["exe"] = engine,
@@ -519,7 +726,7 @@ public sealed class StrataBackend : IServerBackend
             ["cwd"] = Path.GetDirectoryName(engine)!,
             ["tokenizer"] = tokenizer,
             ["model_name"] = Path.GetFileNameWithoutExtension(model).ToLowerInvariant(),
-            ["arch"] = _profile.Arch,
+            ["arch"] = !string.IsNullOrWhiteSpace(detectedArch) ? detectedArch : _profile.Arch,
             ["log"] = Path.Combine(ConfigService.GetManagerRoot(), "logs", $"engine-{_profile.Id}.log"),
             ["port"] = port,
             ["host"] = host,
@@ -557,8 +764,39 @@ public sealed class StrataBackend : IServerBackend
         if (reasoning > 0) cfg["reasoning_budget_tokens"] = reasoning;
         var thinking = Param(config, "anthropicThinking") ?? s.AnthropicThinking;
         if (!string.IsNullOrWhiteSpace(thinking)) cfg["anthropic_thinking"] = thinking;
+        if (!IsKvmem)
+        {
+            var drafting = Param(config, "drafting");
+            if (drafting is "auto" or "mtp" or "dflash2" or "off")
+                cfg["drafting"] = drafting;
+            var effort = Param(config, "reasoningEffort");
+            if (!string.IsNullOrWhiteSpace(effort))
+            {
+                var normalizedEffort = effort.Trim().ToLowerInvariant();
+                if (normalizedEffort is "off" or "none" or "minimal" or "low" or "medium" or "high" or "xhigh" or "max")
+                    cfg["reasoning_effort"] = normalizedEffort;
+                else if (double.TryParse(normalizedEffort.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var numericEffort)
+                    && double.IsFinite(numericEffort) && numericEffort >= 0 && numericEffort <= 1)
+                    cfg["reasoning_effort"] = numericEffort;
+                else
+                    throw new ArgumentException("思考强度必须为 off/none/minimal/low/medium/high/xhigh/max 或 0–1 小数。");
+            }
+            if (Param(config, "warmStart") is "1" or "true" or "True")
+                cfg["warm_start"] = true;
+            var fitMax = Param(config, "fitMaxTokens");
+            if (fitMax is "1" or "true" or "True") cfg["fit_max_tokens"] = true;
+            else if (fitMax is "0" or "false" or "False") cfg["fit_max_tokens"] = false;
+            var idleText = Param(config, "idleUnloadSeconds");
+            if (!string.IsNullOrWhiteSpace(idleText))
+            {
+                if (!int.TryParse(idleText, NumberStyles.Integer, CultureInfo.InvariantCulture, out var idleSeconds) || idleSeconds < 0)
+                    throw new ArgumentException("空闲自动卸载秒数必须为非负整数。");
+                cfg["idle_unload_s"] = idleSeconds;
+            }
+        }
+        var engineParams = config.Engines.GetValueOrDefault(_profile.Id)?.Parameters;
         var mmproj = Param(config, "mmproj");
-        if (string.IsNullOrWhiteSpace(mmproj))
+        if (string.IsNullOrWhiteSpace(mmproj) && !(engineParams != null && engineParams.ContainsKey("mmproj")))
         {
             mmproj = ModelPairingService.FindPairedMmproj(model);
         }
@@ -568,12 +806,15 @@ public sealed class StrataBackend : IServerBackend
             var visionExe = Path.Combine(engineDir, "strata-vision.exe");
             if (File.Exists(visionExe))
             {
+                // Upstream PolyStrata runs strata-vision on CPU below 15.5 GiB VRAM so vision never evicts experts.
+                var vramMb = CudaService.CachedTotalVramMb;
+                var gpuVision = !IsKvmem && (!vramMb.HasValue || vramMb.Value >= 15872);
                 cfg["vision"] = new Dictionary<string, object>
                 {
                     ["exe"] = visionExe,
                     ["mmproj"] = Path.GetFullPath(mmproj),
                     ["model"] = Path.GetFullPath(model),
-                    ["gpu"] = !IsKvmem,
+                    ["gpu"] = gpuVision,
                     ["max_tokens"] = 1024,
                     ["threads"] = Math.Clamp(threads > 0 ? threads : 8, 1, 16),
                 };
@@ -581,11 +822,11 @@ public sealed class StrataBackend : IServerBackend
         }
         var draftModel = Param(config, "draftModel");
         if (IsKvmem && KvmemParameters.Enabled(config, _profile.Id)) draftModel = null;
-        else if (string.IsNullOrWhiteSpace(draftModel))
+        else if (string.IsNullOrWhiteSpace(draftModel) && !(engineParams != null && engineParams.ContainsKey("draftModel")))
         {
             draftModel = ModelPairingService.FindPairedDraftModel(model);
         }
-        if (!string.IsNullOrWhiteSpace(draftModel) && File.Exists(draftModel))
+        if (!string.IsNullOrWhiteSpace(draftModel) && (File.Exists(draftModel) || Directory.Exists(draftModel)))
         {
             args.Add("--draft-model");
             args.Add(Path.GetFullPath(draftModel));
@@ -641,8 +882,11 @@ public sealed class StrataBackend : IServerBackend
         foreach (var root in new[] { serveRoot, packageRoot })
         {
             if (string.IsNullOrWhiteSpace(root)) continue;
-            var server = Path.Combine(Path.GetFullPath(root), "serve", "server.py");
-            if (File.Exists(server)) return server;
+            var fullRoot = Path.GetFullPath(root);
+            var direct = Path.Combine(fullRoot, "serve", "server.py");
+            if (File.Exists(direct)) return direct;
+            var terminal = Path.Combine(fullRoot, "terminal", "serve", "server.py");
+            if (File.Exists(terminal)) return terminal;
         }
         return null;
     }
@@ -726,6 +970,24 @@ public sealed class StrataBackend : IServerBackend
         throw new FileNotFoundException("请先选择已下载完成的 GGUF 模型。", model);
     }
 
+    /// <summary>Parses an optional bounded integer parameter and appends <paramref name="flag"/> when configured.</summary>
+    private static void AddOptionalBoundedIntFlag(
+        List<string> args,
+        string? raw,
+        string flag,
+        int min,
+        int max,
+        string errorMessage,
+        int? allowedSentinel = null)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return;
+        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value)
+            || ((allowedSentinel == null || value != allowedSentinel.Value) && (value < min || value > max)))
+            throw new ArgumentException(errorMessage);
+        args.Add(flag);
+        args.Add(value.ToString(CultureInfo.InvariantCulture));
+    }
+
     /// <summary>Reads a backend's own parameter, falling back to the legacy Strata block.</summary>
     private static string? Param(ManagerConfig config, string backendId, string key)
     {
@@ -739,6 +1001,30 @@ public sealed class StrataBackend : IServerBackend
     {
         try { return ResourceEstimator.ForGguf(modelPath, md.LayerCount); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static void StopOrphanedVisionProcesses(string? pythonOrExePath)
+    {
+        if (string.IsNullOrWhiteSpace(pythonOrExePath)) return;
+        var full = Path.GetFullPath(pythonOrExePath);
+        var marker = Path.DirectorySeparatorChar + "engines" + Path.DirectorySeparatorChar;
+        var rootIdx = full.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        var rootScope = rootIdx > 0 ? full[..(rootIdx + marker.Length)] : Path.GetDirectoryName(full) ?? "";
+        foreach (var proc in Process.GetProcessesByName("strata-vision"))
+        {
+            using (proc)
+            {
+                try
+                {
+                    var exePath = proc.MainModule?.FileName;
+                    if (!string.IsNullOrEmpty(exePath)
+                        && !string.IsNullOrEmpty(rootScope)
+                        && exePath.Contains(rootScope, StringComparison.OrdinalIgnoreCase))
+                        proc.Kill(entireProcessTree: true);
+                }
+                catch { /* Exited or access denied; never fail StopAsync on cleanup. */ }
+            }
+        }
     }
 
     private ServerSession ToServerSession(EngineSession session) => new()

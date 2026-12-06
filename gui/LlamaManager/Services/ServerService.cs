@@ -295,6 +295,30 @@ public static class ServerService
     internal static string DefaultModelAlias(string modelPath) =>
         Path.GetFileNameWithoutExtension(modelPath).Trim();
 
+    /// <summary>Reads an explicit API key from --api-key, --api-key-file (bounded) or LLAMA_API_KEY without mutating or logging it.</summary>
+    internal static string? ExtractApiKey(string? args)
+    {
+        var parsed = new LauncherArguments(args ?? "");
+        var inline = parsed.Get("--api-key");
+        if (!string.IsNullOrWhiteSpace(inline)) return inline;
+        var keyFile = parsed.Get("--api-key-file");
+        if (!string.IsNullOrWhiteSpace(keyFile) && File.Exists(keyFile))
+        {
+            try
+            {
+                var info = new FileInfo(keyFile);
+                if (info.Length is > 0 and <= 4096)
+                {
+                    var line = File.ReadLines(keyFile).FirstOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim();
+                    if (!string.IsNullOrEmpty(line)) return line;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        var envKey = Environment.GetEnvironmentVariable("LLAMA_API_KEY");
+        return string.IsNullOrWhiteSpace(envKey) ? null : envKey.Trim();
+    }
+
     /// <summary>Applies the resolved port, model path and default API alias (preserving an explicit -a / --alias).</summary>
     internal static string ApplyLaunchIdentity(LauncherArguments parsed, string model, int port)
     {
@@ -377,7 +401,7 @@ public static class ServerService
                 var portProblem = PortUnavailableReason(port, parsed.Get("--host"));
                 if (portProblem != null) throw new InvalidOperationException(portProblem);
                 if (!embedding) await LlamaCppFeatureGate.EnsureAsync(engine, args, ct).ConfigureAwait(false);
-                log?.Invoke($"启动 {engine} {args}");
+                log?.Invoke($"启动 {engine} {LauncherArguments.RedactSecretArguments(args)}");
                 ct.ThrowIfCancellationRequested();
                 process = DetachedProcess.Start(engine, args,
                     embedding ? ConfigService.GetEmbeddingStdoutPath() : ConfigService.GetMainStdoutPath(),

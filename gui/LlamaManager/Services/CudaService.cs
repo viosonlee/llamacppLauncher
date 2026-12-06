@@ -20,7 +20,16 @@ public static class CudaService
     // also lets GPU/driver changes recover without replacing the executable or manual refresh.
     private static readonly CudaProbeCache Cache = new(ProbeAsync, () => DateTimeOffset.UtcNow, TimeSpan.FromMinutes(5));
 
-    public static void Invalidate() => Cache.Clear();
+    /// <summary>Last positive total VRAM (MiB) observed by a CUDA probe, used away from UI threads to size GPU features.</summary>
+    public static int? CachedTotalVramMb { get; private set; }
+
+    internal static void SetCachedTotalVramForTests(int? totalVramMb) => CachedTotalVramMb = totalVramMb;
+
+    public static void Invalidate()
+    {
+        CachedTotalVramMb = null;
+        Cache.Clear();
+    }
 
     public static Task<CudaInfo> DetectAsync(string? modelPath = null)
     {
@@ -39,7 +48,9 @@ public static class CudaService
         {
             var output = await ProcessProbe.RunAsync(engine, "--list-devices", TimeSpan.FromSeconds(5)).ConfigureAwait(false);
             var help = await ProcessProbe.RunAsync(engine, "--help", TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            return Parse(output) with { SupportsFit = help.Contains("--fit "), SupportsFlash = help.Contains("--flash-attn") };
+            var parsed = Parse(output) with { SupportsFit = help.Contains("--fit "), SupportsFlash = help.Contains("--flash-attn") };
+            if (parsed.TotalVramMb > 0) CachedTotalVramMb = parsed.TotalVramMb;
+            return parsed;
         }
         catch (Exception ex) { return new CudaInfo { Text = "检测失败：" + ex.Message }; }
     }

@@ -43,7 +43,7 @@ internal static class GpuArbitrationRegression
         Check(EngineArbiter.ConflictFor(busy, "llamacpp") == null, "a backend conflicted with itself");
         Equal("llamacpp", EngineArbiter.ConflictFor(busy, "polystrata"));
         Throws<InvalidOperationException>(() => EngineArbiter.EnsureGpuAvailable(busy, "polystrata"));
-        Throws<InvalidOperationException>(() => EngineArbiter.EnsureGpuAvailable(busy, "kvmem"));
+        Throws<InvalidOperationException>(() => EngineArbiter.EnsureGpuAvailable(busy, "kvmem", gpuHeavy: true, displayName: "KVMem"));
         Throws<InvalidOperationException>(() => EngineArbiter.EnsureGpuAvailable(busy, "llamacpp"));
         var message = "";
         try { EngineArbiter.EnsureGpuAvailable(busy, "polystrata"); }

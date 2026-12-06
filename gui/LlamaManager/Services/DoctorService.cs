@@ -39,12 +39,6 @@ public static class DoctorService
         {
             ct.ThrowIfCancellationRequested();
             var id = backend.Descriptor.Id;
-            if (id == "kvmem" && !KvmemInstallation.IsInstalledOrConfigured(ConfigService.ReadConfig()))
-            {
-                findings.Add(new Finding(id, "manual", "可选 KVMem unified 尚未安装；不影响已有 llama.cpp / PolyStrata。",
-                    "需要时 --bootstrap --backend kvmem；明确 --update --all 会处理全部注册内置引擎。"));
-                continue;
-            }
             BuiltInInstallation.ProbeResult probe;
             try { probe = await EngineAcquisitionService.ProbeInstalledAsync(id, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { throw; }

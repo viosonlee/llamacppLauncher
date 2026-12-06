@@ -381,6 +381,24 @@ internal static class UiRegression
                 var llamaBackend = LlamaManager.Engines.BackendRegistry.ServerById("llamacpp")!;
                 Program.Check(llamaBackend.Parameters.Any(p => p.VisibleWhen != null),
                     "no parameter uses VisibleWhen, so model-dependent fields would always show");
+                // Simplified UI shell: top maintenance tools and detailed low-level parameters start collapsed,
+                // while quick profile controls stay visible on both Model and Profile tabs.
+                var detailedPanel = (FrameworkElement)window.FindName("DetailedParametersPanel")!;
+                var detailedToggle = (Button)window.FindName("DetailedParametersToggleButton")!;
+                var maintPanel = (FrameworkElement)window.FindName("MaintenanceToolsPanel")!;
+                var maintToggle = (Button)window.FindName("MaintenanceMenuToggleButton")!;
+                Program.Check(detailedPanel.Visibility == Visibility.Collapsed, "detailed parameters must start collapsed");
+                Program.Check(maintPanel.Visibility == Visibility.Collapsed, "maintenance buttons must start collapsed");
+                Program.Check(((FrameworkElement)window.FindName("QuickProfileSection")!).Visibility == Visibility.Visible, "quick profile section missing");
+                Program.Check(((FrameworkElement)window.FindName("ModelQuickPresetBar")!).Visibility == Visibility.Visible, "model quick preset bar missing");
+                detailedToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                maintToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+                Program.Check(detailedPanel.Visibility == Visibility.Visible, "detailed toggle failed to expand parameters");
+                Program.Check(maintPanel.Visibility == Visibility.Visible, "maintenance toggle failed to expand tools");
+                detailedToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                maintToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+
                 // Filtering must hide rows without destroying them.
                 var search = (Wpf.Ui.Controls.TextBox)window.FindName("EngineParamSearchBox")!;
                 search.Text = "上下文";

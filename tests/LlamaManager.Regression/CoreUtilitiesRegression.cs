@@ -261,7 +261,7 @@ internal static class CoreUtilitiesRegression
         var unsupported = PolyStrataCompatibility.Analyze(new GgufMetadata
         {
             Architecture = "qwen35moe",
-            TensorFormats = new Dictionary<string, uint> { ["blk.0.ffn_gate_exps.weight"] = 40 },
+            TensorFormats = new Dictionary<string, uint> { ["blk.0.ffn_gate_exps.weight"] = 34 },
         });
         Check(!unsupported.Runnable, "an unsupported expert type was accepted");
         Check(unsupported.Blockers.Any(b => b.Contains("blk.0.ffn_gate_exps.weight")), "the blocker does not name the tensor");

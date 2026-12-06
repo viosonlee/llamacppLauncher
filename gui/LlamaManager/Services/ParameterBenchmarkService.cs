@@ -157,7 +157,7 @@ public static class ParameterBenchmarkService
             var draftOffered = 0;
             var draftAccepted = 0;
             var peakVram = 0;
-            log($"[{label}] 启动：{fullArgs}");
+            log($"[{label}] 启动：{LauncherArguments.RedactSecretArguments(fullArgs)}");
             Process? process = null;
             using var sampleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task<int>? sampler = null;
@@ -172,12 +172,13 @@ public static class ParameterBenchmarkService
                 // Sample VRAM in the background while the variant answers, so the report shows how
                 // close the configuration sits to the card's limit (MoE offload tuning lives there).
                 sampler = SamplePeakAsync(usedMemoryReader ?? GpuMemoryService.ReadUsedMibAsync, sampleCts.Token);
+                var apiKey = ServerService.ExtractApiKey(fullArgs);
                 for (var run = 0; run < runs; run++)
                 {
                     ct.ThrowIfCancellationRequested();
                     // One warm-up request per process is implied by the first measured run of a
                     // fresh load; per-run variance comes from the repeats themselves.
-                    var result = await SpeedTestService.RunAsync(port, ct).ConfigureAwait(false);
+                    var result = await SpeedTestService.RunAsync(port, apiKey, ct).ConfigureAwait(false);
                     if (!result.Success) throw new InvalidOperationException(result.Error ?? "测速失败");
                     decode[run] = result.DecodeTps;
                     ttft[run] = result.TtftSeconds;

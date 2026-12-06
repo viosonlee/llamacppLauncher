@@ -20,7 +20,8 @@ public static class ModelPairingService
         if (!name.EndsWith(".gguf", StringComparison.OrdinalIgnoreCase)) return false;
         return name.StartsWith("mmproj", StringComparison.OrdinalIgnoreCase)
             || name.StartsWith("mtp-", StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith("draft-", StringComparison.OrdinalIgnoreCase);
+            || name.StartsWith("draft-", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("dspark-", StringComparison.OrdinalIgnoreCase);
     }
     /// <summary>
     /// Searches for a matching multimodal projector file (e.g., mmproj-Q8_0.gguf) in the model's directory.
@@ -63,7 +64,8 @@ public static class ModelPairingService
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        // An MTP block is the stronger pairing when both kinds sit in the directory.
+        // An MTP block is the stronger pairing when both kinds sit in the directory; dspark-*
+        // stays opt-in via explicit draftModel selection so small-VRAM / non-dspark models stay safe.
         return candidates.FirstOrDefault(f => Path.GetFileName(f).StartsWith("mtp-", StringComparison.OrdinalIgnoreCase))
             ?? candidates.FirstOrDefault();
     }

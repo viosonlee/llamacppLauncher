@@ -3,6 +3,23 @@
 按时间倒序记录影响需求或架构的变更。每条引用需求编号（见 docs/REQUIREMENTS.md）。
 普通修复不记；**改变行为、需求或取舍的**才记。
 
+## 2026-12-06
+
+- **极简化一键预设方案重构，适配 Qwen4 与 Inkling 2 双模型最优配置**（REQ-166）：
+  - **Inkling 2 实测发现**：`v0.2.20-poly.10` 对 `inkling2_loop` 存在不兼容拒绝（报 `KV` / `--batch 1..15` / `--basinkv` 不支持），因此必须由 `QuickProfileService` 为 `Inkling 2` 固定 `v0.2.20-poly.6`；同时在 `poly.6` 上去掉占显存且接受率低的 `dspark-Old`（`--no-draft`）并启用 `--kv fp8 --vram-pool --prompt-batch 512 --cache-bias 0.6`，使显存驻留专家从 `716/3072` 增至 `1096–1155/3072`，32K 与 128K 均稳定约 `46 tok/s` 且工具调用/长文捞针 100% 通过。
+  - **UI 极简化、上游策略对齐与防爆内存**：新增「一键方案」（`⚡ 32K 极速性能` / `🧠 128K Agent 长上下文`），对照官方 `setup.py` 补齐两项关键行为：① `< 15.5 GiB` 显存显卡禁用 GPU 视觉编码（`vision.gpu=false`）且停服顺带回收孤儿 `strata-vision`，避免其偷占 `819–1047 MiB` 显存；② 所有模型默认生成 `--expert-profile` 按热度排布显存专家。`Qwen4` 默认采用 `coldLut=0 + --no-draft + --ram-experts-mib 7168`（N-gram 留 SSD mmap、冷专家高命中留内存，实测 128K 热解码达 `43.0 tok/s` 而私有内存仅 `7.73 GB`）；顶部「维护 ▾」与「底层详细参数 ▸」默认折叠隐藏，完整保留原有后端校验、多模型隔离与测试接口。
+
+- **补充 PolyStrata 小显存专家池与批大小控制（`--vram-pool` / `--prompt-batch`）**（REQ-165）：
+  - **问题根因**：Windows 6 GB 显存运行 Qwen4-35B-A3B 时，默认 `--prompt-batch 1024` 在首次请求分配超大临时 arena，触发 DXGI `VRAM pressure guard` 把常驻显存专家永久收缩且不再恢复；同时 `--ram-experts-mib` 过大也会在物理内存跌破软下限时被成批释放。
+  - **变更与默认值**：`StrataBackend` 在非 `kvmem` 模式下新增高级参数 `vramPool`（`--vram-pool`）与 `promptBatch`（`--prompt-batch`，1–8192），并更新 `cacheBias` 说明覆盖 `qwen4exp` 及工具调用阈值建议；未设置时保持省略不改默认行为。
+
+## 2026-12-05
+
+- **升级本地 PolyStrata 至 `v0.2.20-poly.10`，退役独立 `kvmem` 后端并适配 Qwen4 / BasinKV / DFlash2 启动器特性**（REQ-165）：
+  - **背景与决策**：PolyStrata `v0.2.20-poly.10`（2026-12-04）已完整支持 `Qwen4-35B-A3B` (`qwen4exp`)、外挂 `DFlash2` 草稿与原生稀疏长上下文卸载 **`--basinkv`**，同时 `poly.9` 补齐了 Windows 小显存冷专家锁页与防交换保护；而独立 `kvmem` 仍停留在旧 `poly.6` 且上游已转向独立 PolyStrata 打包壳。因此将 `kvmem` 从 `BackendRegistry` 注销退役、清理本地 `engines/kvmem` / `data/kvmem` 及未用下载缓存（约释放 4+ GB 空间）。
+  - **启动器新增特性**：`PolyStrataCompatibility` 适配 `qwen4exp`；`StrataBackend` 新增 `BasinKV` 折叠参数组（`basinkv`、`basinkvResident` 256 对齐、`basinkvCap`、`basinkvIndex`、`basinkvKvQuant`）、`drafting` + `DFlash2` 目录/safetensors 支持、`--kv q4_0/fp8`、`reasoningEffort="off"`、以及 `--ram-experts-mib` / `--lock-experts` / `--cold-lut` / `--defer-rank`。
+  - **回归与门禁**：`KvmemRegression` 更新为验证 `kvmem` 已不在活跃注册表；`PolyV02AdaptationRegression` 新增 `RunPoly10Qwen4AndBasinKv`；`tools/docs-gate.ps1` 引擎列表同步为 `llamacpp / polystrata`。
+
 ## 2026-11-14
 
 - **阶段性源码交付整理**（REQ-164 / REQ-161）：本阶段包含第15–30轮与v1并行适配；

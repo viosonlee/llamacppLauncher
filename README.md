@@ -8,14 +8,8 @@ Windows 本地大模型启动器，使用 .NET 8 WPF。
 启动器把每个推理引擎抽象为「本地 HTTP 服务」，由统一的后端注册表驱动：
 
 - **llamacpp**（内置）：任意 GGUF 的通用后端，OpenAI 兼容。
-- **polystrata**（内置）：PolyStrata（strata-poly）MoE 引擎，启动引擎自带的
-  `serve/server.py` HTTP 服务（OpenAI/Anthropic 兼容）。
-  > 原 `strata-upstream`（`strata.exe`）已于 2026-10-18 退役：它唯一独有的 `qwen4exp`
-  > （Qwen3.8-Flash-Next）需 32 GB 以上内存，在共同支持的 qwen35moe 上又比 polystrata 慢约 30%。
-  > 见 `docs/CHANGELOG-DECISIONS.md` 同日条目。
-- **kvmem**（可选内置后端）：真实 KVMem PolyStrata 分层 KV 引擎，使用完整 unified 发布包，
-  与原版 PolyStrata 分目录保留。当前仅接入 `qwen35moe` GGUF、单 GPU、fp16/q8_0；
-  NInfer `.ninfer` 尚未接入。部署、预算与验收见 [KVMem 集成说明](docs/KVMEM-INTEGRATION.md)。
+- **polystrata**（内置）：PolyStrata（`strata-poly`）MoE 引擎，支持 `Qwen4-35B-A3B`、`Qwen3.6`、`Inkling 2 Mini`、`Gemma 4` 等多家族 GGUF，启动引擎自带的 `serve/server.py` HTTP 服务（OpenAI/Anthropic 兼容），原生支持 **BasinKV（`--basinkv`）** 稀疏长上下文卸载、内置 MTP / 外挂 **`DFlash2`** 草稿解码及 Windows 冷专家锁页优化。
+  > 原 `strata-upstream`（`strata.exe`）已于 2026-10-18 退役（REQ-112）；独立 `kvmem` 后端已于 2026-12-05 从活跃引擎列表退役（REQ-165），由 PolyStrata 原生 BasinKV 取代。
 - **插件后端**：`plugins/<id>/plugin.json`（`schema:1`）声明如何启动自带 HTTP 服务的第三方引擎、
   如何探测就绪、参数表。插件是独立进程，崩溃不影响启动器，新增引擎无需重编译。
 
@@ -59,13 +53,8 @@ llama.cpp 按 GPU 和 driver 可支持的 CUDA minor 选择同一发布的 binar
   预填速率与投机草稿接受率，以及运行期间采样的显存峰值——MoE 调优最关心的就是离显存上限有多近。
   实测前关掉其它占显存的程序，报告会记录开始时的显存空闲量。测速变体使用系统分配的临时
   端口，避开 8080、配置中的服务端口与已记录运行端口；不会停止或改写正式服务。
-- 超长上下文（KVMem）：选择独立 **kvmem** 后端后初始化完整引擎包，再开启分层 KV。
-  原版 llama.cpp / PolyStrata 不支持这些参数，也不会再显示误导开关。KVMem 默认逻辑上下文 65536、
-  B=8192、R=512、H=1024 MiB、保留历史数 2；SSD 需显式设置配额及目录。
-  使用块稀疏注意力，降低长历史的 KV 显存增长，但不保证杜绝所有 OOM 或保持全量注意力质量。
-  默认普通解码（MTP 暂不接入）；API未指定输出上限时使用当前模型的“默认回复上限”，
-  该设置留空取 `min(8192, 逻辑上下文)`，客户端显式上限优先。
-  此后端的“打开页面”显示 `/props` 实际能力；不启动上游统一控制台或承诺内置聊天页。
+- 超长上下文（PolyStrata BasinKV）：在 PolyStrata 后端开启 **`--basinkv`（BasinKV 稀疏长上下文）**，显存仅保留 FP16 热区（默认 2048 tokens，支持 256 对齐调整），完整 KV 历史放入锁页内存并通过 GPU 块索引按需预取（支持 `Qwen4` / `Qwen3.6`）；另支持 `--ram-experts-mib`、`--lock-experts`、`--cold-lut` 与 `--defer-rank` 优化 Windows 小显存内存驻留。
+  > 原独立 **kvmem** 后端已退役（见 REQ-165），历史文档保留作归档参考。
 - llama.cpp 可选 MoE 专家 GPU 缓存、未命中 CPU 计算比例与 FP8 KV（`f8_e4m3`）；
   默认不启用、不替换现有 q8_0，启动前按实际所选引擎能力校验，旧版/Prism不支持时明确拒绝。
   GPU专家缓存不是KVMem/SSD分页，开启会额外占显存；见 [v1适配说明](docs/LLAMACPP-V1-ADAPTATION.md)。

@@ -84,10 +84,16 @@ public static class SpeedTestService
         value is > 0 && double.IsFinite(value.Value) ? value : null;
 
     public static Task<Result> RunAsync(int port, CancellationToken ct = default)
-        => RunAsync(port, TimeSpan.FromSeconds(600), ct);
+        => RunAsync(port, TimeSpan.FromSeconds(600), ct, apiKey: null);
+
+    public static Task<Result> RunAsync(int port, TimeSpan timeout, CancellationToken ct)
+        => RunAsync(port, timeout, ct, apiKey: null);
+
+    public static Task<Result> RunAsync(int port, string? apiKey, CancellationToken ct = default)
+        => RunAsync(port, TimeSpan.FromSeconds(600), ct, apiKey);
 
     /// <summary>Runs a speed test with a deadline covering discovery, headers and response body.</summary>
-    public static async Task<Result> RunAsync(int port, TimeSpan timeout, CancellationToken ct)
+    public static async Task<Result> RunAsync(int port, TimeSpan timeout, CancellationToken ct, string? apiKey = null)
     {
         var result = new Result();
         var stopwatch = new Stopwatch();
@@ -98,8 +104,11 @@ public static class SpeedTestService
         try
         {
             // 1) 取当前服务的模型 id
-            using (var resp = await Http.GetAsync($"http://127.0.0.1:{port}/v1/models", requestToken))
+            using (var modelsReq = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{port}/v1/models"))
             {
+                if (!string.IsNullOrWhiteSpace(apiKey))
+                    modelsReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+                using var resp = await Http.SendAsync(modelsReq, requestToken);
                 resp.EnsureSuccessStatusCode();
                 using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(requestToken));
                 if (doc.RootElement.TryGetProperty("data", out var data)
@@ -132,6 +141,8 @@ public static class SpeedTestService
             {
                 Content = new StringContent(payload, Encoding.UTF8, "application/json")
             };
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
 
             stopwatch.Start();
             using var chatResp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, requestToken);

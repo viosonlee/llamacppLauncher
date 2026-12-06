@@ -66,6 +66,7 @@ public partial class MainWindow
             StopButton.IsEnabled = !_serverStopping && (running || _serverStarting);
             OpenButton.IsEnabled = ready && !busy;
             SpeedTestButton.IsEnabled = (_speedTesting || ready && !busy);
+            UpdateQuickStartButtonsState(running, busy);
             SpeedTestButton.ToolTip = "实测推理速度：首Token延迟(TTFT) 与解码速度(tok/s)";
             LiveSpeedText.Text = running ? status.Text : "";
             LiveSpeedBadge.Visibility = running && status.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -315,7 +316,8 @@ public partial class MainWindow
             _speedCancellation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _speedCancellation.CancelAfter(TimeSpan.FromMinutes(10));
             SpeedTestButton.Content = "取消测速";
-            var result = await SpeedTestService.RunAsync(session.Port, _speedCancellation.Token);
+            var apiKey = SelectedEngineBackend()?.Descriptor.Id == "llamacpp" ? ServerService.ExtractApiKey(session.Args) : null;
+            var result = await SpeedTestService.RunAsync(session.Port, apiKey, _speedCancellation.Token);
             if (_speedCancellation.IsCancellationRequested || ConfigService.ReadConfig().GetRunning(SlotFor(SelectedEngineBackend()!.Descriptor.Id)) != session) return;
             if (!result.Success) throw new InvalidOperationException(result.Error);
             var tokens = result.HasUsage ? result.CompletionTokens.ToString() : "服务未报告";

@@ -21,9 +21,10 @@ public sealed class LauncherArguments
         ["-p", "--prompt"], ["-f", "--file"], ["--system-prompt"],
         ["--log-file"], ["--device", "-dev"], ["-np", "--parallel"],
         ["-md", "--model-draft", "--spec-draft-model"], ["--spec-type"],
-        ["--mmproj", "-mm"], ["--split-mode", "-sm"]
+        ["--mmproj", "-mm"], ["--split-mode", "-sm"],
+        ["--api-key"], ["--api-key-file"], ["--ui-agent"], ["--media-allow-private-urls"]
     ];
-    private static readonly HashSet<string> Flags = ["--cpu-moe", "-v", "--embedding"];
+    private static readonly HashSet<string> Flags = ["--cpu-moe", "-v", "--embedding", "--ui-agent", "--media-allow-private-urls"];
     private readonly string _source;
     private readonly List<Token> _tokens;
 
@@ -97,6 +98,15 @@ public sealed class LauncherArguments
     }
 
     public static string Quote(string value) => Quote(value, false);
+
+    /// <summary>Masks inline secret values (such as --api-key) before writing launch lines to logs.</summary>
+    public static string RedactSecretArguments(string? args)
+    {
+        if (string.IsNullOrWhiteSpace(args)) return args ?? "";
+        var parsed = new LauncherArguments(args);
+        if (!parsed.Has("--api-key")) return args;
+        return parsed.Set("--api-key", "***");
+    }
 
     private static string Quote(string value, bool force)
     {

@@ -53,9 +53,9 @@ foreach ($doc in 'docs/CHANGELOG-DECISIONS.md', 'AGENTS.md', 'docs/engine-plugin
 }
 
 # 5. README engine ids match the registry ids in code.
-# Built-ins include the optional, separately installed KVMem profile.
+# Built-ins register llamacpp and polystrata (independent kvmem backend was retired in favor of BasinKV).
 $readme = Get-Content (Join-Path $root 'README.md') -Raw -Encoding UTF8
-foreach ($id in 'llamacpp', 'polystrata', 'kvmem') {
+foreach ($id in 'llamacpp', 'polystrata') {
     if ($readme -notmatch [regex]::Escape($id)) { Fail "README 未描述引擎 $id" }
 }
 

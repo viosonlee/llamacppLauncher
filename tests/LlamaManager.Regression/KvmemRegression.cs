@@ -30,12 +30,9 @@ internal static class KvmemRegression
 
     public static void RunRegistryAndSchema()
     {
-        var backend = BackendRegistry.ServerById("kvmem")
-            ?? throw new Exception("the independent KVMem backend is not registered");
-        Check(backend is StrataBackend, "KVMem is not registered as its own Strata profile");
-        Check(backend.Descriptor.BuiltIn && backend.Descriptor.GpuHeavy, "KVMem must be a built-in GPU-heavy backend");
-        Equal(1, BackendRegistry.All().Count(b => b.Descriptor.Id == "kvmem"));
-        Equal("llamacpp", BackendRegistry.Default.Descriptor.Id);
+        Check(BackendRegistry.ServerById("kvmem") == null,
+            "retired KVMem backend must not remain in active BackendRegistry");
+        var backend = new StrataBackend(StrataBackend.KvmemProfile);
         Equal("kvmem", StrataBackend.KvmemProfile.Id);
         Equal("qwen35moe", StrataBackend.KvmemProfile.Arch);
         Equal("strata-poly.exe", StrataBackend.KvmemProfile.EngineExeName);

@@ -424,6 +424,11 @@ internal static class Program
             await Test("llama v1: parameter schema visibility and help", () => Run(LlamaV1ParameterRegression.RunSchema));
             await Test("poly: canonical repository routing and release pins", () => PolyRepositoryMigrationRegression.RunCanonicalCatalogAsync(_root));
             await Test("poly: legacy metadata reuse and ownership preservation", () => PolyRepositoryMigrationRegression.RunLegacyOwnedReuseAsync(_root));
+            await Test("poly v0.2: terminal layout install and CMake version alignment", () => PolyV02AdaptationRegression.RunTerminalLayoutInstallAsync(_root));
+            await Test("poly v0.2: Inkling 2 GGUF compatibility, DSpark pairing and runconfig options", () => Run(() => PolyV02AdaptationRegression.RunInklingAndV02Parameters(_root)));
+            await Test("poly v0.2.20-poly.10: Qwen4, BasinKV, DFlash2 and cold-expert options", () => Run(() => PolyV02AdaptationRegression.RunPoly10Qwen4AndBasinKv(_root)));
+            await Test("quick profiles: Qwen4 and Inkling 2 one-click 32K/128K routing and isolation", () => Run(() => QuickProfileRegression.Run(_root)));
+            await Test("v1 features: API key extraction, redaction and UI/media flags", () => Run(() => PolyV02AdaptationRegression.RunLlamaSecurityAndUiFlags(_root)));
             await Test("v1 features: explicit opt-in checks actual executable capabilities", LlamaFeatureGateRegression.RunCapabilitiesAsync);
             await Test("v1 features: bounded cache shares probes and isolates cancellation", LlamaFeatureGateRegression.RunCacheAsync);
             await Test("v1 features: unsupported native options refuse before service spawn", () => LlamaFeatureGateRegression.RunLaunchRefusalAsync(_root, _model));
@@ -623,13 +628,16 @@ internal static class Program
             });
             await Test("CUDA: concurrent callers share one probe per engine; explicit invalidation", async () =>
             {
-                CudaService.Invalidate();
                 var file = Path.Combine(_root, "probe.count");
+                var prismFile = Path.Combine(_root, "engines", "prism", "probe.count");
+                File.Delete(file);
+                File.Delete(prismFile);
+                CudaService.Invalidate();
                 var values = await Task.WhenAll(Enumerable.Range(0, 20).Select(_ => CudaService.DetectAsync(_model)));
                 Check(values.All(v => v.Available && v.SupportsFit && v.SupportsFlash && v.FreeVramMb == 5000), "bad CUDA parsing");
                 Equal(1, File.ReadAllLines(file).Length);
                 await CudaService.DetectAsync(_prismModel);
-                Equal(1, File.ReadAllLines(Path.Combine(_root, "engines", "prism", "probe.count")).Length);
+                Equal(1, File.ReadAllLines(prismFile).Length);
                 CudaService.Invalidate(); await CudaService.DetectAsync(_model);
                 Equal(2, File.ReadAllLines(file).Length);
             });

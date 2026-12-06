@@ -45,6 +45,8 @@ public static class LlamaCppParameters
         ["mmproj"] = "--mmproj",
         ["modelAlias"] = "--alias",
         ["verbose"] = "-v",
+        ["uiAgent"] = "--ui-agent",
+        ["mediaAllowPrivateUrls"] = "--media-allow-private-urls",
     };
 
     public static IReadOnlyList<ParameterSpec> Specs => LazySpecs.Value;
@@ -213,6 +215,16 @@ public static class LlamaCppParameters
             new("verbose", "详细日志", "基本", ParamType.Boolean, "0", "输出详细运行日志（-v）。",
                 Help: "【详细日志】\n• 作用：打开引擎的详细日志（-v），排查问题时有帮助，日常可关闭。"),
 
+            new("uiAgent", "网页 Agent 模式", "安全与网页", ParamType.Boolean, "0",
+                "启用内置 Llama Chat 浏览器端 Agent 模式（--ui-agent），不开放服务端工具或 MCP 代理。" + V1Requirement,
+                Help: "【网页 Agent 模式】\n• 作用：启用内置 Llama Chat 的浏览器端 Agent 模式（--ui-agent）。\n• 安全性：不开启服务端本地工具，也不启用服务端 MCP 代理；默认关闭。\n• 版本：" + V1Requirement,
+                Advanced: true),
+
+            new("mediaAllowPrivateUrls", "允许私有媒体 URL", "安全与网页", ParamType.Boolean, "0",
+                "允许拉取本机/内网私有地址的媒体附件（--media-allow-private-urls）。默认关闭以防 SSRF。" + V1Requirement,
+                Help: "【允许私有媒体 URL】\n• 作用：允许服务端读取指向环回/内网地址的 image_url 附件（--media-allow-private-urls）。\n• 安全性：存在 SSRF 风险，默认关闭；仅在受信任环回环境确实需要时开启。\n• 版本：" + V1Requirement,
+                Advanced: true),
+
         ];
     }
 
@@ -228,6 +240,8 @@ public static class LlamaCppParameters
                 // A boolean flag exists or it does not.
                 "cpuMoe" => parsed.Has("--cpu-moe") ? "1" : "0",
                 "verbose" => parsed.Has("-v") ? "1" : "0",
+                "uiAgent" => parsed.Has("--ui-agent") ? "1" : "0",
+                "mediaAllowPrivateUrls" => parsed.Has("--media-allow-private-urls") ? "1" : "0",
                 // MTP is expressed through --spec-type, so only that exact value counts.
                 "mtp" => parsed.Get("--spec-type") == "draft-mtp" ? "1" : "0",
                 _ when FlagOf.TryGetValue(spec.Key, out var flag) => parsed.Get(flag) ?? "",
@@ -250,6 +264,8 @@ public static class LlamaCppParameters
         {
             case "cpuMoe": return parsed.SetFlag("--cpu-moe", text == "1");
             case "verbose": return parsed.SetFlag("-v", text == "1");
+            case "uiAgent": return parsed.SetFlag("--ui-agent", text == "1");
+            case "mediaAllowPrivateUrls": return parsed.SetFlag("--media-allow-private-urls", text == "1");
             case "mtp":
                 if (text == "1") return parsed.Set("--spec-type", "draft-mtp");
                 // Turning MTP off must not discard a different speculative type the user chose.

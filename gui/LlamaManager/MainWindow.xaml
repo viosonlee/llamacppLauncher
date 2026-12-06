@@ -48,19 +48,24 @@
                     <ComboBox Grid.Column="1" x:Name="EngineBackendBox" Style="{StaticResource FluentComboBox}"
                               FontSize="12" MinWidth="180" VerticalAlignment="Center"
                               SelectionChanged="EngineBackendBox_SelectionChanged"/>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal">
-                        <ui:Button x:Name="EngineRefreshButton" Content="刷新"
-                                   Click="EngineRefreshButton_Click" Padding="8,3" FontSize="11"
-                                   ToolTip="重新探测所有引擎并刷新设备检测"/>
-                        <ui:Button x:Name="EngineDoctorButton" Content="体检"
-                                   Click="EngineDoctorButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
-                                   ToolTip="一键体检：检查所有引擎是否缺失、是否有更新（联网查询发布版本），结果见「日志」页。"/>
-                        <ui:Button x:Name="EngineTopBootstrapButton" Content="配置环境"
-                                   Click="EngineTopBootstrapButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
-                                   ToolTip="配置当前引擎及其匹配运行库；KVMem 使用完整包内 Python/CUDA，结果见「日志」页。"/>
-                         <ui:Button x:Name="EngineUpdateAllButton" Content="一键更新"
-                                    Click="EngineUpdateAllButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
-                                    ToolTip="更新所有内置引擎及匹配运行库；新版本独立安装，仅保留当前版与最近一版旧版。手工目录及运行中的版本不会删除。再次点击取消。"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button x:Name="MaintenanceMenuToggleButton" Content="维护 ▾"
+                                   Click="MaintenanceMenuToggleButton_Click" Margin="6,0,0,0" Padding="8,3" FontSize="11"
+                                   ToolTip="展开或收起引擎刷新、体检、环境配置与一键更新工具"/>
+                        <StackPanel x:Name="MaintenanceToolsPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="4,0,0,0">
+                            <ui:Button x:Name="EngineRefreshButton" Content="刷新"
+                                       Click="EngineRefreshButton_Click" Padding="8,3" FontSize="11"
+                                       ToolTip="重新探测所有引擎并刷新设备检测"/>
+                            <ui:Button x:Name="EngineDoctorButton" Content="体检"
+                                       Click="EngineDoctorButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
+                                       ToolTip="一键体检：检查所有引擎是否缺失、是否有更新（联网查询发布版本），结果见「日志」页。"/>
+                            <ui:Button x:Name="EngineTopBootstrapButton" Content="配置环境"
+                                       Click="EngineTopBootstrapButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
+                                       ToolTip="配置当前引擎及其匹配运行库；结果见「日志」页。"/>
+                            <ui:Button x:Name="EngineUpdateAllButton" Content="一键更新"
+                                       Click="EngineUpdateAllButton_Click" Margin="4,0,0,0" Padding="8,3" FontSize="11"
+                                       ToolTip="更新所有内置引擎及匹配运行库；新版本独立安装，仅保留当前版与最近一版旧版。手工目录及运行中的版本不会删除。再次点击取消。"/>
+                        </StackPanel>
                     </StackPanel>
 
                     <!-- Wraps instead of clipping: the window can be as narrow as 640px. -->
@@ -157,6 +162,7 @@
                         <RowDefinition Height="*"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,8">
@@ -232,45 +238,156 @@
                     <TextBlock Grid.Row="3" x:Name="ModelInfoText"
                                FontSize="10" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                Margin="0,2,0,0" TextWrapping="Wrap" MaxHeight="65" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+
+                    <Border Grid.Row="4" x:Name="ModelQuickPresetBar" Margin="0,8,0,0" Padding="10,7" CornerRadius="6"
+                            Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                <TextBlock x:Name="ModelPresetStatusBadge" Text="当前方案：自定义" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock x:Name="ModelPresetMetricsHint" Text="选择下方一键方案即可自动匹配本机最佳参数" FontSize="10.5"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <ui:Button x:Name="ModelQuick32KButton" Content="⚡ 32K 极速"
+                                           Click="ModelQuick32KButton_Click" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"/>
+                                <ui:Button x:Name="ModelQuick128KButton" Content="🧠 128K Agent"
+                                           Click="ModelQuick128KButton_Click" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"/>
+                                <ui:Button x:Name="ModelQuickStartButton" Content="启动服务" Appearance="Primary"
+                                           Click="ModelQuickStartButton_Click" Padding="12,5" FontSize="11.5" FontWeight="SemiBold"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </Grid>
             </TabItem>
 
-            <!-- ===================== 参数 ===================== -->
-            <TabItem ToolTip="参数">
+            <!-- ===================== 方案与参数 ===================== -->
+            <TabItem ToolTip="方案与参数">
                 <TabItem.Header>
                     <ui:SymbolIcon Symbol="Options24" FontSize="20"/>
                 </TabItem.Header>
                 <Grid Margin="12,8">
-                    <!-- All engines: parameters generated from the backend schema (see RebuildEngineParameters) -->
+                    <!-- Quick profile cards at the top; full schema controls stay hidden until explicitly expanded. -->
                     <ui:DynamicScrollViewer x:Name="EngineParamsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="0,0,10,0">
-                            <TextBlock x:Name="EngineStatusText" Text="正在探测引擎…" FontSize="11" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
-                            <TextBlock x:Name="EngineCompatText" Text="" FontSize="11" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
-                            <Border x:Name="KvmemRecommendationPanel" Visibility="Collapsed" Padding="12" Margin="0,0,0,12"
-                                    CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                            <Border x:Name="QuickProfileSection" Padding="14" Margin="0,0,0,12" CornerRadius="8"
+                                    Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
                                     BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                                 <StackPanel>
-                                    <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" Text="不懂参数？先用本机推荐" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                    <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" x:Name="KvmemHardwareText" Text="读取 CPU、内存和 GPU，为当前模型生成保守配置。" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,6"/>
-                                    <WrapPanel Margin="0,0,0,6">
-                                        <ui:Button x:Name="KvmemRecommendButton" Content="按硬件一键配置" Click="KvmemRecommendButton_Click" Padding="8,4" Margin="0,0,6,4"/>
-                                    </WrapPanel>
-                                    <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" x:Name="KvmemRecommendationText" Text="仅根据硬件容量给出保守配置，不进行性能测试，也不保证整个进程 RAM 占用。" TextWrapping="Wrap" FontSize="11"/>
+                                    <DockPanel Margin="0,0,0,10">
+                                        <Border DockPanel.Dock="Right" CornerRadius="4" Padding="8,2"
+                                                Background="{DynamicResource ControlFillColorSecondaryBrush}" VerticalAlignment="Center">
+                                            <TextBlock x:Name="QuickModelFamilyBadge" Text="通用模型" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                        </Border>
+                                        <StackPanel>
+                                            <TextBlock Text="本机一键性能方案" FontSize="15" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}"/>
+                                            <TextBlock x:Name="QuickProfileModelSubtitle" Text="已按当前硬件（RTX 3060 6GB / 24GB RAM）与模型实测调优，点选即可直接启用。"
+                                                       FontSize="11" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
+
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="10"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <ui:Button Grid.Column="0" x:Name="ProfileCardFast32K" Click="ProfileCardFast32K_Click"
+                                                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                                                   Padding="12,10" BorderThickness="1.5">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Border x:Name="ProfileFast32KCheckBadge" DockPanel.Dock="Right" CornerRadius="4" Padding="6,1"
+                                                            Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed">
+                                                        <TextBlock Text="当前选中" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="ProfileFast32KTitle" Text="⚡ 32K 极速性能" FontSize="13.5" FontWeight="SemiBold"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="ProfileFast32KSubtitle" Text="约 50–61 tok/s" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" Margin="0,0,0,4"/>
+                                                <TextBlock x:Name="ProfileFast32KDetail" TextWrapping="Wrap" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           Text="日常问答与编码优先推荐。"/>
+                                            </StackPanel>
+                                        </ui:Button>
+
+                                        <ui:Button Grid.Column="2" x:Name="ProfileCardAgent128K" Click="ProfileCardAgent128K_Click"
+                                                   HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                                                   Padding="12,10" BorderThickness="1.5">
+                                            <StackPanel>
+                                                <DockPanel Margin="0,0,0,4">
+                                                    <Border x:Name="ProfileAgent128KCheckBadge" DockPanel.Dock="Right" CornerRadius="4" Padding="6,1"
+                                                            Background="{DynamicResource AccentFillColorDefaultBrush}" Visibility="Collapsed">
+                                                        <TextBlock Text="当前选中" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
+                                                    </Border>
+                                                    <TextBlock x:Name="ProfileAgent128KTitle" Text="🧠 128K Agent 长上下文" FontSize="13.5" FontWeight="SemiBold"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="ProfileAgent128KSubtitle" Text="128K 长文与工具调用" FontSize="11.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" Margin="0,0,0,4"/>
+                                                <TextBlock x:Name="ProfileAgent128KDetail" TextWrapping="Wrap" FontSize="10.5"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                           Text="适合大仓库、多轮 Agent 与超长日志。"/>
+                                            </StackPanel>
+                                        </ui:Button>
+                                    </Grid>
+
+                                    <DockPanel>
+                                        <ui:Button DockPanel.Dock="Right" x:Name="QuickApplyStartButton" Content="应用并启动" Appearance="Primary"
+                                                   Click="QuickApplyStartButton_Click" Padding="14,7" FontSize="12" FontWeight="SemiBold" Margin="10,0,0,0"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <ui:ToggleSwitch x:Name="QuickFastStartToggle" Content="高内存极限加速（开启 cold-lut + MTP，约占 18 GB 内存，24 GB 机器建议关闭）"
+                                                             Checked="QuickFastStartToggle_Changed" Unchecked="QuickFastStartToggle_Changed"
+                                                             FontSize="11" Margin="0,0,0,4"/>
+                                            <TextBlock x:Name="QuickProfileSummaryText" Text="已匹配预设配置。" FontSize="10.5"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </StackPanel>
                             </Border>
-                            <DockPanel Margin="0,0,0,8">
-                                <ui:Button x:Name="EngineBenchmarkButton" DockPanel.Dock="Right" Content="实测对比…"
-                                           Click="EngineBenchmarkButton_Click" Margin="6,0,0,0" Padding="8,3" FontSize="11"
-                                           ToolTip="用同一模型、同一提示实测多组参数（如 --n-cpu-moe 的不同取值），结果写入日志页。llama.cpp 专用。"/>
-                                <ui:Button x:Name="EngineResetAllButton" DockPanel.Dock="Right" Content="全部恢复默认"
-                                           Click="EngineResetAllButton_Click" Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
-                                <ui:TextBox x:Name="EngineParamSearchBox" FontSize="11"
-                                            ToolTip="按参数名或标签过滤，例如 显存 / context"
-                                            TextChanged="EngineParamSearchBox_TextChanged"/>
-                            </DockPanel>
-                            <StackPanel x:Name="EngineParametersPanel"/>
+
+                            <ui:Button x:Name="DetailedParametersToggleButton" Content="底层详细参数（正常无需展开） ▸"
+                                       Click="DetailedParametersToggleButton_Click" HorizontalAlignment="Left"
+                                       Padding="10,5" FontSize="11" Margin="0,0,0,8"/>
+
+                            <StackPanel x:Name="DetailedParametersPanel" Visibility="Collapsed">
+                                <TextBlock x:Name="EngineStatusText" Text="正在探测引擎…" FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,8"/>
+                                <TextBlock x:Name="EngineCompatText" Text="" FontSize="11" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,0,10"/>
+                                <Border x:Name="KvmemRecommendationPanel" Visibility="Collapsed" Padding="12" Margin="0,0,0,12"
+                                        CornerRadius="6" Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                                    <StackPanel>
+                                        <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" Text="不懂参数？先用本机推荐" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                        <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" x:Name="KvmemHardwareText" Text="读取 CPU、内存和 GPU，为当前模型生成保守配置。" TextWrapping="Wrap" FontSize="11" Margin="0,0,0,6"/>
+                                        <WrapPanel Margin="0,0,0,6">
+                                            <ui:Button x:Name="KvmemRecommendButton" Content="按硬件一键配置" Click="KvmemRecommendButton_Click" Padding="8,4" Margin="0,0,6,4"/>
+                                        </WrapPanel>
+                                        <TextBlock Foreground="{DynamicResource TextFillColorPrimaryBrush}" x:Name="KvmemRecommendationText" Text="仅根据硬件容量给出保守配置，不进行性能测试，也不保证整个进程 RAM 占用。" TextWrapping="Wrap" FontSize="11"/>
+                                    </StackPanel>
+                                </Border>
+                                <DockPanel Margin="0,0,0,8">
+                                    <ui:Button x:Name="EngineBenchmarkButton" DockPanel.Dock="Right" Content="实测对比…"
+                                               Click="EngineBenchmarkButton_Click" Margin="6,0,0,0" Padding="8,3" FontSize="11"
+                                               ToolTip="用同一模型、同一提示实测多组参数（如 --n-cpu-moe 的不同取值），结果写入日志页。llama.cpp 专用。"/>
+                                    <ui:Button x:Name="EngineResetAllButton" DockPanel.Dock="Right" Content="全部恢复默认"
+                                               Click="EngineResetAllButton_Click" Margin="6,0,0,0" Padding="8,3" FontSize="11"/>
+                                    <ui:TextBox x:Name="EngineParamSearchBox" FontSize="11"
+                                                ToolTip="按参数名或标签过滤，例如 显存 / context"
+                                                TextChanged="EngineParamSearchBox_TextChanged"/>
+                                </DockPanel>
+                                <StackPanel x:Name="EngineParametersPanel"/>
+                            </StackPanel>
                         </StackPanel>
                     </ui:DynamicScrollViewer>
                 </Grid>

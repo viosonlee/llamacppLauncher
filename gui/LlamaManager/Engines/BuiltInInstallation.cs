@@ -114,6 +114,42 @@ public static class BuiltInInstallation
         }
     }
 
+    /// <summary>
+    /// PolyStrata v0.2+ places serve/, tools/, setup.py and requirements.txt under terminal/;
+    /// v0.1.x places them directly at the package root.
+    /// </summary>
+    public static string ResolvePolySourceRoot(string packageRoot)
+    {
+        var full = Path.GetFullPath(packageRoot);
+        var terminal = Path.Combine(full, "terminal");
+        return File.Exists(Path.Combine(terminal, "serve", "server.py")) || File.Exists(Path.Combine(terminal, "setup.py"))
+            ? terminal
+            : full;
+    }
+
+    /// <summary>
+    /// PolyStrata v0.2+ stamps BUILD.json with engine/CMakeLists.txt's project(strata VERSION ...),
+    /// which advances independently of the v0.2.x release tag.
+    /// </summary>
+    public static string? ReadPolyEngineVersionFromCmake(string packageRoot)
+    {
+        try
+        {
+            var cmake = Path.Combine(Path.GetFullPath(packageRoot), "engine", "CMakeLists.txt");
+            if (!File.Exists(cmake)) return null;
+            KvmemInstallation.EnsureNoReparsePoints(cmake);
+            var info = new FileInfo(cmake);
+            if (info.Length is <= 0 or > (256 << 10)) return null;
+            var text = File.ReadAllText(cmake);
+            var match = Regex.Match(text, @"project\s*\(\s*strata\s+VERSION\s+(\d{1,6}(?:\.\d{1,6}){1,3})\b", RegexOptions.IgnoreCase);
+            return match.Success ? match.Groups[1].Value : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
     public static ReleaseMetadata? ReadReleaseMetadata(string packageRoot)
     {
         try

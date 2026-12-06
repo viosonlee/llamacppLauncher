@@ -35,13 +35,16 @@ internal static class LlamaCppFeatureGate
 
     private static bool RequiresProbe(LauncherArguments args) =>
         args.Has("--moe-cache-mib") || args.Has("--moe-cache-cpu-share") ||
+        args.Has("--defrag-thold") || args.Has("--ui-agent") || args.Has("--media-allow-private-urls") ||
         args.Get("-ctk") == "f8_e4m3" || args.Get("-ctv") == "f8_e4m3";
 
     internal static void ValidateCapabilities(string arguments, string help)
     {
         var args = new LauncherArguments(arguments);
         ValidateRanges(args);
-        foreach (var flag in new[] { "--moe-cache-mib", "--moe-cache-cpu-share" })
+        if (args.Has("--defrag-thold") && !Regex.IsMatch(help, @"(?<![\w-])--defrag-thold(?![\w-])"))
+            throw new NotSupportedException("所选引擎已移除废弃参数 --defrag-thold（llama.cpp v1.0+）；请从启动参数或旧预设中移除该选项。");
+        foreach (var flag in new[] { "--moe-cache-mib", "--moe-cache-cpu-share", "--ui-agent", "--media-allow-private-urls" })
             if (args.Has(flag) && !Regex.IsMatch(help, $@"(?<![\w-]){Regex.Escape(flag)}(?![\w-])"))
                 throw new NotSupportedException($"所选引擎未报告支持 {flag}；请更新该引擎或移除此选项，不能沿用其它引擎的能力。");
         if ((args.Get("-ctk") == "f8_e4m3" || args.Get("-ctv") == "f8_e4m3") &&

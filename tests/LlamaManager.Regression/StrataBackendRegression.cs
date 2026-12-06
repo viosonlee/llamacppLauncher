@@ -189,17 +189,28 @@ internal static class StrataBackendRegression
             foreach (var key in staleKeys) stale.Remove(key);
         }
 
-        // mmproj and strata-vision integration
+        // mmproj and strata-vision integration (low VRAM < 15.5 GiB forces CPU vision)
         File.WriteAllText(Path.Combine(engineDir, "strata-vision.exe"), "# fake vision");
         var visionMmproj = Path.Combine(root, "mmproj-test.gguf");
         File.WriteAllText(visionMmproj, "# fake mmproj");
         config.Engines["polystrata"].Parameters["mmproj"] = visionMmproj;
-        var visionPlan = backend.BuildLaunch(new EngineStartRequest { Config = config });
-        var visionArgs = visionPlan.Arguments.ToList();
-        var visionRunconfig = JsonNode.Parse(visionPlan.GeneratedFiles[visionArgs[visionArgs.IndexOf("--config") + 1]])!.AsObject();
-        Check(visionRunconfig.ContainsKey("vision"), "runconfig must contain vision block when mmproj is set");
-        Equal(visionMmproj, visionRunconfig["vision"]!["mmproj"]!.GetValue<string>());
-        config.Engines["polystrata"].Parameters.Remove("mmproj");
+        CudaService.SetCachedTotalVramForTests(6144);
+        try
+        {
+            var visionPlan = backend.BuildLaunch(new EngineStartRequest { Config = config });
+            var visionArgs = visionPlan.Arguments.ToList();
+            var visionRunconfig = JsonNode.Parse(visionPlan.GeneratedFiles[visionArgs[visionArgs.IndexOf("--config") + 1]])!.AsObject();
+            Check(visionRunconfig.ContainsKey("vision"), "runconfig must contain vision block when mmproj is set");
+            Equal(visionMmproj, visionRunconfig["vision"]!["mmproj"]!.GetValue<string>());
+            Equal(false, visionRunconfig["vision"]!["gpu"]!.GetValue<bool>());
+            var visionRunArgs = visionRunconfig["args"]!.AsArray().Select(n => n!.GetValue<string>()).ToList();
+            Check(visionRunArgs.Contains("--expert-profile"), "missing --expert-profile in PolyStrata runconfig");
+        }
+        finally
+        {
+            CudaService.SetCachedTotalVramForTests(null);
+            config.Engines["polystrata"].Parameters.Remove("mmproj");
+        }
 
         // The engine page's settings must actually drive the runconfig (not the legacy Strata block).
         Equal(port, runconfig["port"]!.GetValue<int>());

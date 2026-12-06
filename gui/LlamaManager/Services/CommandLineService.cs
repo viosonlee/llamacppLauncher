@@ -21,8 +21,8 @@ public static class CommandLineService
         if (command == "--help")
         {
             await output.WriteLineAsync("LlamaManager --start|--service|--stop|--status|--open|--print-preset|--bootstrap [--all]|--update [--all]|--doctor [--offline]|--enable-autostart|--disable-autostart [--model PATH] [--port N] [--backend ID] [--auto-bootstrap]");
-            await output.WriteLineAsync("--update --all：全部注册内置 llamacpp / polystrata / kvmem 及匹配运行库；版本目录验证后原子切换，旧版本只保留最近可回退版本（运行/手工/专用路径受保护）。");
-            await output.WriteLineAsync("独立 KVMem：--bootstrap --backend kvmem / --update --backend kvmem；使用完整版本/显卡专用 unified 包，保留原 polystrata；Prism 是手工可选变体。");
+            await output.WriteLineAsync("--update --all：全部注册内置 llamacpp / polystrata 及匹配运行库；版本目录验证后原子切换，旧版本只保留最近可回退版本（运行/手工/专用路径受保护）。");
+            await output.WriteLineAsync("可选扩展：Prism 为 llama.cpp 手工可选变体；PolyStrata 原生内置 BasinKV（--basinkv），独立 KVMem 后端已退役。");
             return 0;
         }
         if (command == null || !supported.Contains(command)) throw new ArgumentException("未知命令；使用 --help 查看。");

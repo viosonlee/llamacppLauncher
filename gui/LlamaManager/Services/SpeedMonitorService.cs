@@ -71,7 +71,16 @@ public sealed class SpeedMonitorService
             return ObserveMetrics(metrics);
 
         string? json = null;
-        try { json = await Http.GetStringAsync($"http://127.0.0.1:{session.Port}/slots", ct).ConfigureAwait(false); }
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{session.Port}/slots");
+            var apiKey = isLlama ? ServerService.ExtractApiKey(session.Args) : null;
+            if (!string.IsNullOrWhiteSpace(apiKey))
+                req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+            using var resp = await Http.SendAsync(req, ct).ConfigureAwait(false);
+            if (resp.IsSuccessStatusCode)
+                json = await resp.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        }
         catch (HttpRequestException) { }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
 

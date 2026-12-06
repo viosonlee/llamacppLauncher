@@ -187,6 +187,7 @@ public partial class MainWindow
             }
             ApplyParameterFilter();
             ValidateEngineParameters();
+            RefreshQuickProfileUi();
         }
         finally { _engineUpdate = false; }
     }
@@ -361,10 +362,13 @@ public partial class MainWindow
                 }
                 else
                 {
+                    var isDraft = spec.Key.Contains("draft", StringComparison.OrdinalIgnoreCase);
                     var isGguf = spec.Key.Contains("model", StringComparison.OrdinalIgnoreCase) ||
                                  spec.Key.Contains("mmproj", StringComparison.OrdinalIgnoreCase) ||
-                                 spec.Key.Contains("draft", StringComparison.OrdinalIgnoreCase);
-                    var filter = isGguf
+                                 isDraft;
+                    var filter = isDraft
+                        ? "草稿 / MTP / DFlash2 模型 (*.gguf;*.safetensors)|*.gguf;*.safetensors|GGUF 模型文件 (*.gguf)|*.gguf|所有文件 (*.*)|*.*"
+                        : isGguf
                         ? "GGUF 模型文件 (*.gguf)|*.gguf|所有文件 (*.*)|*.*"
                         : "可执行文件 (*.exe)|*.exe|所有文件 (*.*)|*.*";
                     var dialog = new Microsoft.Win32.OpenFileDialog { Title = spec.Label, Filter = filter };
@@ -900,6 +904,7 @@ public partial class MainWindow
         }
         _config.Engines[backend.Descriptor.Id] = settings;
         ConfigService.SaveEngineSettings(_config, backend.Descriptor.Id, settings);
+        RefreshQuickProfileUi();
         return true;
     }
 
