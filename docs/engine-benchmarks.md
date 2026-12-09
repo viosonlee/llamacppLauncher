@@ -1,6 +1,6 @@
-# 引擎与模型实测基准（2026-10-18）
+# 引擎与模型实测基准
 
-本页记录本机（AMD Ryzen 7 5800H / 23.4 GB 内存 / RTX 3060 Laptop 6 GB）上
+第 1–5 节记录 2026-10-18 在本机（AMD Ryzen 7 5800H / 23.4 GB 内存 / RTX 3060 Laptop 6 GB）上
 `llamacpp` 与 `polystrata` 两个引擎在真实模型上的对比，以及 MTP（投机解码）与
 CPU 线程数这两个变量的实测结论。**所有数字都来自引擎自己回报的 `timings`
 （`predicted_per_second` / `prompt_per_second`），不是客户端估算。**
@@ -119,3 +119,54 @@ llama.cpp 用 `-t 8 -tb 8 -c 40960 -ub 256 -fa on --jinja`，`--n-cpu-moe` 按�
 - 二创版本生态：[qwen36-35b-a3b-ecosystem.md](qwen36-35b-a3b-ecosystem.md)
 - 引擎注册与参数：[engine-plugins.md](engine-plugins.md) §6
 - 决策记录：[CHANGELOG-DECISIONS.md](CHANGELOG-DECISIONS.md) 2026-10-18
+
+## 7. Qwen4 GSQ-RCO 与 6 GiB 显存复测
+
+设备为 Windows RTX 3060 Laptop（6144 MiB，驱动 621.40，WDDM）与 23.4 GiB 系统内存。
+每组先预热，再用相同的三条短提示词各生成 256 token（`temperature=0`，关闭思考）。
+解码取引擎报告的中位数，显存取 `nvidia-smi` 每 200 ms 采样的整卡峰值；上下文列是配置容量，
+不是提示词长度。这是短输入吞吐测试，不是满上下文或回答质量测试。
+
+| 引擎 / 权重 | 上下文 | 相对设置 | 解码 tok/s | 峰值 MiB |
+|---|---:|---|---:|---:|
+| PolyStrata `v0.2.20-poly.11` / APEX MiniPlus V3 | 128K | 路由偏置 0.6，尾部跳过 6 | 29.0 | 4971 |
+| PolyStrata `v0.2.20-poly.12` / APEX MiniPlus V3 | 128K | 同上 | 32.3 | 4991 |
+| PolyStrata `v0.2.20-poly.12` / GSQ-RCO IQ3_XXS | 128K | 同上 | **38.3** | 4997 |
+| PolyStrata `v0.2.20-poly.12` / GSQ-RCO IQ3_XXS | 128K | 关闭路由偏置和专家跳过 | 30.7 | 4991 |
+| 原版 Strata `0.1.77` / GSQ-RCO IQ3_XXS | 32K | `--vram-reserve-mib 256`，MTP 关闭 | 30.4 | 4937 |
+| 原版 Strata `0.1.77` / GSQ-RCO IQ3_XXS | 32K | `--kv-grow`，预留 256 MiB，MTP 关闭 | 30.5 | 4939 |
+| 原版 Strata `0.1.77` / GSQ-RCO IQ3_XXS | 32K | 同上，启用 MTP（`--spec 3 --spec-min-p 0.5`） | 30.0 | 4949 |
+| 原版 Strata `0.1.77` / Compact | 32K | `--vram-reserve 640`，MTP 关闭 | 22.5 | 4605 |
+| 原版 Strata `0.1.77` / Compact | 32K | 仅将预留降到 256 MiB | 24.7 | 4989 |
+| llama.cpp `b13095` / GSQ-RCO IQ3_XXS | 4K | `--n-cpu-moe 30` | 24.55 | 5469 |
+| llama.cpp `b13095` / GSQ-RCO IQ3_XXS | 4K | 仅将 `--n-cpu-moe` 改为 29 | 25.84 | 5799 |
+| llama.cpp `b13095` / GSQ-RCO IQ3_XXS | 4K | `--n-cpu-moe 30 --moe-cache-mib 368` | 23.20 | **5871** |
+
+旧版 PolyStrata 在解码过程中触发了显存压力回收，降到约 4203 MiB；其峰值出现在加载阶段，
+不能把新版的全部速度差归因于内核升级。同一新版、同一 128K 配置下，GSQ 在这组提示词上比
+APEX 快约 19%。Compact 降低预留后快约 10%；llama.cpp 更接近 5.7 GiB 时，多放一层专家快约 5%，
+而单纯增加专家缓存反而慢约 5.5%。**应看驻留策略和实际吞吐，不应把 5.7 GiB 当成性能目标。**
+
+原版和 PolyStrata 按本次 Windows 提供的显存预算计算专家缓存；预留 256 MiB 不等于一定使用
+`6144 - 256` MiB。原版 GSQ 在固定 KV 下因显存预算不足自动关闭 MTP。启用 `--kv-grow` 后，
+从第一分片提取的 MTP 确实加载，三轮接受了 398/554 个草稿 token（约 72%）；但 GPU 专家槽位
+从 1500 降至 864，未测到解码加速，没有理由为此默认开启 MTP。DFlash2 未做实测。
+
+复测用的配置：
+
+- **PolyStrata**：`--threads 10 --prompt-batch 512 --ram-experts-mib 7168 --vram-reserve-mib 256`，
+  `--basinkv --basinkv-resident 2048 --basinkv-cap 8 --basinkv-index quest --basinkv-kv-quant wht_int4`，
+  `--vram-pool --no-draft`。最快组另外有 `--cache-bias 0.6 --tail-skip 6`。前者会改变专家选择，
+  后者会省略一部分专家计算；不接受这两种近似时，将启动器的路由偏置和尾部跳过都设为 0。
+- **llama.cpp**：`-t 10 -tb 8 -np 1 -b 512 -ub 512 -ngl all --fit off -fa on --jinja -ctk q8_0 -ctv q8_0`。
+  表中的三个 GSQ 工况只改变专家放置或缓存；关闭 MTP。
+- **原版 Strata**：GSQ-RCO 的 CUDA 支持从引擎 `0.1.76` 开始；本机测试 `0.1.77`（CUDA 13.0，
+  Control `0.1.78`）。用官方 `qwen4_split_gguf.py` 生成 40 层 trunk，再用 `iq_pack.py --compat-bf16`
+  准备 pack 和分词器，并用 `write_uniform_profile` 生成专家配置。专家和 PLE 表字节不变；部分
+  稠密张量需要转换舍入，不能承诺与原始 GGUF 逐 token 相同。用 `gguf_engine_args` 生成启动参数，
+  `--ple-gguf` 指向独立的 Q8_0 表，使用 `--kv int8 --ram-keep-gib 5 --ple-io direct`。
+  此处的 n-gram 是模型的 PLE 查表权重，不是投机解码草稿。
+
+两份 GSQ 下载均验证了 SHA-256。原始权重未被改写：把 Q8_0 n-gram 表硬链接为同名前缀的
+`00002-of-00002.gguf` 后，启动器可从第一分片加载，不必复制第二分片。转换结果和测速日志留在
+本机忽略目录中。未启动或停止生产服务，也未修改已有模型预设。
