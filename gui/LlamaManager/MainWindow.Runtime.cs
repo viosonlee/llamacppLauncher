@@ -186,6 +186,7 @@ public partial class MainWindow
         StopButton.Content = "终止启动";
         try
         {
+            var ownSession = _config.GetRunning(SlotFor(backend.Descriptor.Id));
             // One-click environment configuration and start:
             // If the backend probe reports unavailable, offer to automatically bootstrap first!
             var probe = await backend.ProbeAsync(_startCancellation.Token);
@@ -227,25 +228,37 @@ public partial class MainWindow
                 ShowParameterValidationFailure();
                 return;
             }
-            if (backend.Descriptor.Id == "llamacpp")
-            {
-                var launch = new ManagerConfig { ModelPath = _config.ModelPath, Args = _config.Args, Port = _config.Port };
-                var open = _config.AutoOpenBrowser;
-                // Unsupported opt-in features must fail before stopping the user's existing service.
+            var llamaCpp = backend.Descriptor.Id == "llamacpp";
+            var launch = llamaCpp
+                ? new ManagerConfig { ModelPath = _config.ModelPath, Args = _config.Args, Port = _config.Port }
+                : ConfigService.ReadConfig();
+            var request = new EngineStartRequest { Config = launch, OpenBrowser = llamaCpp && _config.AutoOpenBrowser };
+            if (llamaCpp)
                 await LlamaCppFeatureGate.EnsureAsync(ConfigService.GetLlamaServerPath(launch.ModelPath), launch.Args, _startCancellation.Token);
-                using var running = ServerService.GetManagedProcess(_config);
-                if (running != null) await MainBackend.StopAsync(LlamaCppBackend.ToEngineSession(_config.RunningServer!), new DelegateLogSink(LogService.Write));
-                _startCancellation.Token.ThrowIfCancellationRequested();
-                await MainBackend.StartAsync(new EngineStartRequest { Config = launch, OpenBrowser = open },
-                    new DelegateLogSink(LogService.Write), _startCancellation.Token);
-            }
-            else
+
+            var log = new DelegateLogSink(msg => { LogService.Write(msg); AppendEngineOutput(msg); });
+            if (ownSession != null && ServerService.IsSessionAlive(ownSession))
             {
-                _config = ConfigService.ReadConfig();
-                await server.StartAsync(new EngineStartRequest { Config = _config },
-                    new DelegateLogSink(msg => { LogService.Write(msg); AppendEngineOutput(msg); }), _startCancellation.Token);
-                _config = ConfigService.ReadConfig();
+                var modelPath = EngineModelFor(backend);
+                if (!File.Exists(modelPath)) throw new FileNotFoundException("请选择可用的模型文件。", modelPath);
+                if (!llamaCpp) await Task.Run(() => server.BuildLaunch(request), _startCancellation.Token);
+                _startCancellation.Token.ThrowIfCancellationRequested();
+                var destinationPort = server.ResolvePort(request);
+                var host = llamaCpp ? new LauncherArguments(launch.Args).Get("--host")
+                    : launch.Engines.GetValueOrDefault(backend.Descriptor.Id)?.Parameters.GetValueOrDefault("host");
+                ActionStatusText.Text = "正在停止旧服务…";
+                log.Write($"重启 {backend.Descriptor.DisplayName}：先停止当前服务，PID {ownSession.ProcessId}。");
+                if (llamaCpp) await ServerService.StopMatchingSessionAsync(ownSession, log.Write);
+                else await server.StopAsync(LlamaCppBackend.ToEngineSession(ownSession) with { BackendId = backend.Descriptor.Id }, log);
+                if (ServerService.IsSessionAlive(ownSession)) throw new InvalidOperationException("旧服务身份已改变或未退出，取消重启。");
+                if (destinationPort == ownSession.Port)
+                    await WaitForPortReleaseAsync(destinationPort, host, TimeSpan.FromSeconds(15), _startCancellation.Token);
+                ActionStatusText.Text = "旧服务已停止，正在启动…";
             }
+
+            _startCancellation.Token.ThrowIfCancellationRequested();
+            await server.StartAsync(request, log, _startCancellation.Token);
+            _config = ConfigService.ReadConfig();
         }
         catch (OperationCanceledException) { LogService.Write("已结束此次启动等待。"); }
         catch (Exception ex) { ShowError("启动失败", ex); }
@@ -256,6 +269,23 @@ public partial class MainWindow
             await RefreshEngineAsync();
             await RefreshStatusAsync();
         }
+    }
+
+    /// <summary>
+    /// Stop returns before Windows has necessarily released the listening socket. Poll the exact
+    /// bind probe with a bounded deadline; the restart then never reports a false port conflict.
+    /// </summary>
+    private static async Task WaitForPortReleaseAsync(int port, string? host, TimeSpan timeout, CancellationToken ct)
+    {
+        if (port is < 1 or > 65535) return;
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ServerService.PortUnavailableReason(port, host) == null) return;
+            await Task.Delay(150, ct);
+        }
+        throw new TimeoutException($"旧服务已停止，但端口 {port} 在 {timeout.TotalSeconds:0} 秒内仍未释放。");
     }
 
     private async void StopButton_Click(object sender, RoutedEventArgs e)

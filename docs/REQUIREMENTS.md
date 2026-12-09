@@ -334,6 +334,7 @@
 - REQ-166 已实现（2026-12-06）：极简化一键方案界面重构，适配 Qwen4 与 Inkling 2 双主力模型。
   - 新增 `QuickProfileService` 为当前显卡/内存与模型家族生成两套实测最优预设（「32K 极速性能」与「128K Agent 长上下文」）：`Qwen4`（`qwen4exp`）自动选择已安装的最新兼容 PolyStrata 包（不早于 `v0.2.20-poly.10`，当前验证到 `poly.11`；128K 默认开启 `--basinkv` + `wht_int4`，并默认关闭 `--cold-lut` 走 SSD mmap + `--no-draft` + `--ram-experts-mib 7168` 兼顾 ~7.7 GB 低私有内存与约 43 tok/s 速度，另提供高内存极限 LUT/MTP 可选开关）；`Inkling 2`（`inkling2_loop`）自动固定 `v0.2.20-poly.6`（`poly.10` 不支持 `inkling2_loop`），采用 `--kv fp8` + `--vram-pool` + `--prompt-batch 512` + `--cache-bias 0.6` + `--attn-requant q5_0` + `--loop-bf16` + `--no-draft`；`StrataBackend` 同时对齐上游 `setup.py`：全模型自动传入 `--expert-profile`、`< 15.5 GiB` 显卡将 `vision.gpu` 自动降回 CPU 避免挤占显存，并在 `StopAsync` 清理残留孤儿 `strata-vision` 进程。
   - 「模型」页底部与「方案与参数」页顶部提供一键切换与直接启动；顶部「刷新 / 体检 / 配置环境 / 一键更新」收进默认折叠的「维护 ▾」工具栏，全量底层详细参数默认折叠隐藏在「底层详细参数 ▸」之后，完整保留原有后端校验、多模型隔离与测试接口。
+  - Qwen4 GSQ-RCO 使用单独的实测方案：32K 为 Q8 KV / 768 MiB 显存预留，128K 为 BasinKV / 256 MiB 预留。两档均关闭路由偏置、专家尾跳、草稿和高内存 LUT，不改变 APEX 与 Inkling 的模型预设。
 - REQ-164 已实现（2026-11-14验证）：同一配置根内协作启动通过跨进程GPU事务锁串行检查、创建与登记。
   全局文件租约→后端/槽锁→短配置事务；读取最新完整身份，在成功登记或清理本次新子进程前不释放。登记后先释放锁再等HTTP就绪。
   覆盖主ServerService直接/GUI/CLI/自启动、PolyStrata/KVMem、GPU插件；现有瞬态比较/归档诊断持锁至进程清理，不新增性能测试产品。

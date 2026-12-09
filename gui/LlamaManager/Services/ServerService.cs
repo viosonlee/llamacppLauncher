@@ -468,15 +468,31 @@ public static class ServerService
 
     public static Task<bool> StopAsync(ManagerConfig config, Action<string>? log = null) => StopCoreAsync(config, false, log);
     public static Task<bool> StopEmbeddingAsync(ManagerConfig config, Action<string>? log = null) => StopCoreAsync(config, true, log);
+    internal static Task<bool> StopMatchingSessionAsync(ServerSession session, Action<string>? log = null) =>
+        StopCoreAsync(ConfigService.ReadConfig(), session.Embedding, log, session);
 
-    private static async Task<bool> StopCoreAsync(ManagerConfig config, bool embedding, Action<string>? log)
+    private static async Task<bool> StopCoreAsync(ManagerConfig config, bool embedding, Action<string>? log, ServerSession? expected = null)
     {
         using (await LockLifecycle(embedding, CancellationToken.None).ConfigureAwait(false))
         {
-            using var process = GetProcess(config, embedding);
+            var slot = embedding ? ManagerConfig.SlotEmbedding : ManagerConfig.SlotMain;
+            if (expected != null)
+            {
+                var current = ConfigService.ReadConfig().GetRunning(slot);
+                if (current == null || current.ProcessId != expected.ProcessId || current.StartTimeUtcTicks != expected.StartTimeUtcTicks ||
+                    !PathIdentity.Equals(current.EnginePath, expected.EnginePath)) return false;
+            }
+
+            void ClearSession()
+            {
+                if (expected == null) ConfigService.SaveSession(config, null, embedding);
+                else ConfigService.ClearSessionSlotIfMatches(slot, expected);
+            }
+
+            using var process = expected == null ? GetProcess(config, embedding) : ValidateProcess(expected);
             if (process == null)
             {
-                ConfigService.SaveSession(config, null, embedding);
+                ClearSession();
                 log?.Invoke("当前没有由本工具管理的服务。");
                 return false;
             }
@@ -484,7 +500,7 @@ public static class ServerService
             process.Kill(entireProcessTree: true);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            ConfigService.SaveSession(config, null, embedding);
+            ClearSession();
             return true;
         }
     }

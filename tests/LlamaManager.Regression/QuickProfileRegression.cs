@@ -24,12 +24,13 @@ internal static class QuickProfileRegression
             Directory.CreateDirectory(inkDir);
 
             var qwenModel = Path.Combine(qwenDir, "Qwen4-35B-A3B-VAL-APEX-MiniPlus-V3-00001-of-00002.gguf");
+            var gsqModel = Path.Combine(qwenDir, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf");
             var qwenMtp = Path.Combine(qwenDir, "mtp-Qwen4-35B-A3B-Q4_0.gguf");
             var inkModel = Path.Combine(inkDir, "Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf");
             var inkDspark = Path.Combine(inkDir, "dspark-Inkling-2-Mini-Q8_0_Old.gguf");
             var inkMmproj = Path.Combine(inkDir, "mmproj-Inkling-2-Mini-BF16.gguf");
-            foreach (var f in new[] { qwenModel, qwenMtp, inkModel, inkDspark, inkMmproj })
-                File.WriteAllBytes(f, []);
+            foreach (var file in new[] { qwenModel, gsqModel, qwenMtp, inkModel, inkDspark, inkMmproj })
+                File.WriteAllBytes(file, []);
 
             var backend = BackendRegistry.ServerById("polystrata")!;
             Equal(QuickModelFamily.Qwen4, QuickProfileService.IdentifyFamily(qwenModel));
@@ -52,6 +53,7 @@ internal static class QuickProfileRegression
             Check(q128SafeArgs.Contains("--vram-pool") && !q128SafeArgs.Contains("--draft-model") && !q128SafeArgs.Contains("--cold-lut"), "default Qwen4 must omit --cold-lut and --draft-model");
             Check(q128SafeArgs.Contains("--prompt-batch") && q128SafeArgs[q128SafeArgs.IndexOf("--prompt-batch") + 1] == "512", "Qwen4 missing prompt-batch 512");
             Check(q128SafeArgs.Contains("--ram-experts-mib") && q128SafeArgs[q128SafeArgs.IndexOf("--ram-experts-mib") + 1] == "7168", "default Qwen4 128K must set ram-experts-mib to 7168");
+            Check(q128SafeArgs.Contains("--threads") && q128SafeArgs[q128SafeArgs.IndexOf("--threads") + 1] == "10", "default Qwen4 128K must use the measured 10 workers");
             Check(q128SafeArgs.Contains("--expert-profile"), "missing auto --expert-profile");
 
             // A missing newer bundle must fall back to the verified poly.10, not bind a nonexistent path.
@@ -101,6 +103,49 @@ internal static class QuickProfileRegression
             var custom = EngineModelConfiguration.SelectModel(backToQwen, qwenModel, backend.Parameters);
             EngineModelConfiguration.SetParameter(custom, qwenModel, "cacheBias", "0.3");
             Equal(QuickProfileKind.Custom, QuickProfileService.DetectActiveProfile(custom, qwenModel, backend));
+
+            _ = CreateFakeBundle(polyRoot, "v0.2.20-poly.12-cuda-13.0");
+            var gsq32 = QuickProfileService.ApplyPolyStrataProfile(ink128, gsqModel, QuickProfileKind.Fast32K,
+                highMemoryLut: true, polystrataEnginesRoot: polyRoot);
+            var gsq128 = QuickProfileService.ApplyPolyStrataProfile(gsq32, gsqModel, QuickProfileKind.Agent128K,
+                polystrataEnginesRoot: polyRoot);
+            foreach (var (settings, profile, context) in new[]
+            {
+                (gsq32, QuickProfileKind.Fast32K, "32768"),
+                (gsq128, QuickProfileKind.Agent128K, "131072"),
+            })
+            {
+                Equal(profile, QuickProfileService.DetectActiveProfile(settings, gsqModel, backend));
+                Equal("v0.2.20-poly.12", settings.Parameters["releaseVersion"]);
+                Equal("v0.2.20-poly.6", settings.ModelPresets[PathIdentity.Normalize(inkModel)]["releaseVersion"]);
+                Check(!QuickProfileService.IsHighMemoryLutActive(settings, gsqModel), "GSQ must not enable the old high-memory profile");
+                var (runConfig, arguments) = BuildRunConfig(backend, settings, work);
+                Equal("off", runConfig.GetProperty("drafting").GetString());
+                var shortContext = profile == QuickProfileKind.Fast32K;
+                Check(arguments.Contains("--vram-pool"), "GSQ must use the VRAM pool in both profiles");
+                Check(!new[] { "--cache-bias", "--tail-skip", "--draft-model", "--cold-lut" }.Any(arguments.Contains),
+                    "GSQ must not pass the approximating router or old draft flags");
+                foreach (var (flag, value) in new[]
+                {
+                    ("--max-context", context), ("--vram-reserve-mib", shortContext ? "768" : "256"),
+                    ("--threads", "10"), ("--prompt-batch", "512"), ("--ram-experts-mib", "7168"),
+                }.Concat(shortContext ? new[] { ("--kv", "q8_0") } : new[]
+                {
+                    ("--basinkv-resident", "2048"), ("--basinkv-kv-quant", "wht_int4"),
+                    ("--basinkv-cap", "8"), ("--basinkv-index", "quest"),
+                }))
+                {
+                    var flagIndex = arguments.IndexOf(flag);
+                    Check(flagIndex >= 0 && flagIndex + 1 < arguments.Count && arguments[flagIndex + 1] == value,
+                        $"GSQ {profile} must pass {flag} {value}");
+                }
+                Equal(!shortContext, arguments.Contains("--basinkv"));
+                Equal(shortContext, arguments.Contains("--kv"));
+            }
+            Check(QuickProfileService.DescribeProfiles(gsqModel, highMemoryLut: true).All(profile => !profile.SupportsHighMemoryLut),
+                "GSQ cards must not advertise the APEX high-memory option");
+            EngineModelConfiguration.SetParameter(gsq128, gsqModel, "tailSkip", "6");
+            Equal(QuickProfileKind.Custom, QuickProfileService.DetectActiveProfile(gsq128, gsqModel, backend));
 
             // llama.cpp fallback context switching.
             var llama128 = QuickProfileService.ApplyLlamaCppContextProfile(qwenModel, "-c 8192 --port 8080", QuickProfileKind.Agent128K, 8080);

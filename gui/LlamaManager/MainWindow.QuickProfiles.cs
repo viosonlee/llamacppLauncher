@@ -75,7 +75,7 @@ public partial class MainWindow
             ModelQuick32KButton.Appearance = is32 ? ControlAppearance.Primary : ControlAppearance.Secondary;
             ModelQuick128KButton.Appearance = is128 ? ControlAppearance.Primary : ControlAppearance.Secondary;
 
-            var showHighMemToggle = backend?.Descriptor.Id == "polystrata" && family == QuickModelFamily.Qwen4;
+            var showHighMemToggle = backend?.Descriptor.Id == "polystrata" && fastDesc.SupportsHighMemoryLut;
             QuickFastStartToggle.Visibility = showHighMemToggle ? Visibility.Visible : Visibility.Collapsed;
             QuickFastStartToggle.IsChecked = showHighMemToggle && highMemLut;
 
@@ -168,7 +168,7 @@ public partial class MainWindow
 
     private void QuickFastStartToggle_Changed(object sender, RoutedEventArgs e)
     {
-        if (!_loaded || _quickProfileUpdate || _engineUpdate) return;
+        if (!_loaded || _quickProfileUpdate || _engineUpdate || QuickFastStartToggle.Visibility != Visibility.Visible) return;
         var backend = SelectedEngineBackend();
         if (backend?.Descriptor.Id != "polystrata") return;
         var modelPath = EngineModelFor(backend);

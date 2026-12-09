@@ -364,6 +364,8 @@ internal static class Program
                 Run(() => KvmemRegression.RunOutputLimit(_root)));
             await Test("GPU arbitration: stale records never block and live ones refuse a second engine", () =>
                 Run(GpuArbitrationRegression.Run));
+            await Test("Restart: stopping a captured session preserves its replacement", () =>
+                GpuArbitrationRegression.RunRestartIdentityAsync(_root));
             await Test("GPU arbitration: backend start refuses a live GPU engine without launching", () =>
                 GpuArbitrationRegression.RunStartRefusalAsync(_root));
             await Test("KVMem: browser opens the chat UI instead of the props JSON", () =>

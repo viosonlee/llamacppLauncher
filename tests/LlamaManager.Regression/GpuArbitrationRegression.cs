@@ -51,6 +51,30 @@ internal static class GpuArbitrationRegression
         Check(message.Contains(EngineArbiter.DisplayName("llamacpp")) && message.Contains("停止"), "the refusal does not name the blocking engine");
     }
 
+    public static async Task RunRestartIdentityAsync(string root)
+    {
+        var store = new ConfigStore(Path.Combine(root, "llama-manager.config.json"));
+        var original = store.Read();
+        var replacement = new ServerSession
+        {
+            ProcessId = int.MaxValue, StartTimeUtcTicks = 2,
+            EnginePath = Path.Combine(root, "replacement.exe"),
+            Port = 65503, ModelPath = Path.Combine(root, "restart-policy.gguf")
+        };
+        var config = new ManagerConfig();
+        config.Running[ManagerConfig.SlotMain] = replacement;
+        try
+        {
+            store.Save(config);
+            var old = replacement with { StartTimeUtcTicks = 1 };
+            Check(!await ServerService.StopMatchingSessionAsync(old), "a restart stopped a different session");
+            Equal(replacement, store.Read().GetRunning(ManagerConfig.SlotMain));
+            Check(!await ServerService.StopMatchingSessionAsync(replacement), "an expired session was treated as live");
+            Check(store.Read().GetRunning(ManagerConfig.SlotMain) == null, "matching expired restart session was not cleared");
+        }
+        finally { store.Save(original); }
+    }
+
     /// <summary>
     /// The CLI and autostart call the backend's StartAsync directly, bypassing the GUI dialog.
     /// A live GPU engine must still be refused there, before any engine process is created.

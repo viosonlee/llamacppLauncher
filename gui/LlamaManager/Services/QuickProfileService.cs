@@ -32,6 +32,11 @@ public static class QuickProfileService
     private const string Qwen4FallbackVersion = "v0.2.20-poly.10";
     private const string Inkling2Version = "v0.2.20-poly.6";
     private const string Qwen4MinimumVersion = "v0.2.20-poly.10";
+    private const string GsqHotTokens = "2048";
+    private const string GsqHistoryQuant = "wht_int4";
+
+    private static bool IsGsqWeight(string? path) =>
+        Path.GetFileName(path)?.Contains("GSQ-RCO", StringComparison.OrdinalIgnoreCase) == true;
 
     /// <summary>Classifies the selected model so one-click profiles never mix Qwen4 and Inkling flags.</summary>
     public static QuickModelFamily IdentifyFamily(string? modelPath)
@@ -55,6 +60,19 @@ public static class QuickProfileService
         var family = IdentifyFamily(modelPath);
         return family switch
         {
+            QuickModelFamily.Qwen4 when IsGsqWeight(modelPath) =>
+            [
+                new(QuickProfileKind.Fast32K,
+                    "⚡ 32K 日常性能",
+                    "本机短提示约 30.5 tok/s · Q8 KV",
+                    "32768 上下文，Q8 KV 不使用稀疏历史；10 个线程，512 批量，预留 768 MiB 供 KV 增长。关闭专家路由偏置、尾部跳过和草稿。",
+                    SupportsHighMemoryLut: false, IsHighMemoryLutActive: false),
+                new(QuickProfileKind.Agent128K,
+                    "🧠 128K Agent 长上下文",
+                    "本机短提示约 31 tok/s · BasinKV",
+                    "131072 上下文，BasinKV 2048 / wht_int4；较早的 KV 保存在主机内存，长历史使用稀疏注意力。关闭路由偏置、尾部跳过和草稿。",
+                    SupportsHighMemoryLut: false, IsHighMemoryLutActive: false),
+            ],
             QuickModelFamily.Qwen4 =>
             [
                 new(QuickProfileKind.Fast32K,
@@ -114,6 +132,20 @@ public static class QuickProfileService
 
         if (family == QuickModelFamily.Qwen4)
         {
+            if (IsGsqWeight(modelPath))
+            {
+                if (Get(p, "cacheBias") != "0" || Get(p, "tailSkip") != "0" || Get(p, "drafting") != "off"
+                    || Get(p, "coldLut") != "0" || Get(p, "threads") != "10" || Get(p, "ramExpertsMib") != "7168"
+                    || Get(p, "vramPool") != "1" || Get(p, "promptBatch") != "512")
+                    return QuickProfileKind.Custom;
+                if (ctx == "32768" && Get(p, "basinkv") == "0" && Get(p, "kv") == "q8_0" && Get(p, "vramReserveMib") == "768")
+                    return QuickProfileKind.Fast32K;
+                if (ctx == "131072" && Get(p, "vramReserveMib") == "256" && Get(p, "basinkv") == "1"
+                    && Get(p, "basinkvResident") == GsqHotTokens && Get(p, "basinkvKvQuant") == GsqHistoryQuant
+                    && Get(p, "basinkvCap") == "8" && Get(p, "basinkvIndex") == "quest")
+                    return QuickProfileKind.Agent128K;
+                return QuickProfileKind.Custom;
+            }
             if (ctx == "32768" && Get(p, "basinkv") != "1" && Get(p, "kv") == "q8_0"
                 && Get(p, "vramPool") == "1" && Get(p, "promptBatch") == "512" && Get(p, "cacheBias") == "0.6")
                 return QuickProfileKind.Fast32K;
@@ -141,6 +173,7 @@ public static class QuickProfileService
 
     public static bool IsHighMemoryLutActive(EngineSettings? settings, string? modelPath) =>
         IdentifyFamily(modelPath) == QuickModelFamily.Qwen4
+        && !IsGsqWeight(modelPath)
         && settings != null
         && Get(settings.Parameters, "coldLut") == "1";
 
@@ -174,6 +207,8 @@ public static class QuickProfileService
         var fullModel = Path.GetFullPath(modelPath);
         var updated = EngineModelConfiguration.SelectModel(settings, fullModel, schema);
         var family = IdentifyFamily(fullModel);
+        var gsq = family == QuickModelFamily.Qwen4 && IsGsqWeight(fullModel);
+        if (gsq) highMemoryLut = false;
         var arch = GgufService.TryReadShards(fullModel)?.Architecture ?? "";
 
         void Set(string key, string value) => EngineModelConfiguration.SetParameter(updated, fullModel, key, value);
@@ -186,22 +221,23 @@ public static class QuickProfileService
         ApplyFamilyRuntimePaths(updated, fullModel, family, polystrataEnginesRoot);
 
         // Common small-VRAM safeguards verified on 6 GB RTX 3060.
-        Set("vramReserveMib", "256");
+        Set("vramReserveMib", gsq && profile == QuickProfileKind.Fast32K ? "768" : "256");
         Set("vramPool", "1");
         Set("promptBatch", "512");
-        Set("tailSkip", "6");
+        Set("tailSkip", gsq ? "0" : "6");
         Set("tensorCoreMma", "1");
         Set("polyFlashAttention", "1");
         Set("anthropicThinking", "model");
         Set("conversationCache", "");
         Set("deferRank", "");
-        Set("threads", "0");
+        // Measured on the 8-core Ryzen 7 5800H: 10 workers beat 8 slightly and stayed stable.
+        Set("threads", "10");
         Set("batchMtp", "0");
 
         if (family == QuickModelFamily.Qwen4)
         {
             var pairedDraft = ModelPairingService.FindPairedDraftModel(fullModel) ?? "";
-            Set("cacheBias", "0.6");
+            Set("cacheBias", gsq ? "0" : "0.6");
             // Default (highMemoryLut=false): keep cold experts file-mapped on SSD + --no-draft so PrivateMemory stays ~6.8 GB.
             Set("drafting", highMemoryLut ? "" : "off");
             Set("draftModel", highMemoryLut ? pairedDraft : "");
@@ -211,28 +247,16 @@ public static class QuickProfileService
             Set("loopBf16", "0");
             Set("coldLut", highMemoryLut ? "1" : "0");
 
-            if (profile == QuickProfileKind.Fast32K)
-            {
-                Set("context", "32768");
-                Set("kv", "q8_0");
-                Set("basinkv", "0");
-                Set("basinkvResident", "");
-                Set("basinkvCap", "");
-                Set("basinkvIndex", "");
-                Set("basinkvKvQuant", "");
-                Set("ramExpertsMib", highMemoryLut ? "3584" : "7168");
-            }
-            else
-            {
-                Set("context", "131072");
-                Set("kv", "q8_0");
-                Set("basinkv", "1");
-                Set("basinkvResident", "2048");
-                Set("basinkvCap", "8");
-                Set("basinkvIndex", "quest");
-                Set("basinkvKvQuant", "wht_int4");
-                Set("ramExpertsMib", highMemoryLut ? "2816" : "7168");
-            }
+            var shortContext = profile == QuickProfileKind.Fast32K;
+            var basin = !shortContext;
+            Set("context", shortContext ? "32768" : "131072");
+            Set("kv", "q8_0");
+            Set("basinkv", basin ? "1" : "0");
+            Set("basinkvResident", basin ? GsqHotTokens : "");
+            Set("basinkvCap", basin ? "8" : "");
+            Set("basinkvIndex", basin ? "quest" : "");
+            Set("basinkvKvQuant", basin ? GsqHistoryQuant : "");
+            Set("ramExpertsMib", highMemoryLut ? (shortContext ? "3584" : "2816") : "7168");
         }
         else if (family == QuickModelFamily.Inkling2)
         {
