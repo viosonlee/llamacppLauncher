@@ -189,3 +189,28 @@ APEX 快约 19%。Compact 降低预留后快约 10%；llama.cpp 更接近 5.7 Gi
 32K 选择预留 768 MiB 的 Q8 KV：短解码略低于 BasinKV，但相同长请求略快，不用稀疏历史注意力。
 128K 选择 BasinKV `2048 / quest / cap=8 / wht_int4`；较早的 KV 会经稀疏索引取回，不承诺与全量注意力相同。
 这两个档位关闭可能改变路由的速度近似，不自动启用外置 MTP、冷专家 LUT 或视觉。当容量不是需求时优先 32K。
+
+## 9. RTX 2060 6 GiB / GSQ-RCO / PolyStrata v0.2.20-poly.16 調査（2026-12-18）
+
+本機は Windows、RTX 2060 6 GiB、Core i7-9700（8 コア）、RAM 32 GiB、SATA SSD である。対象は GSQ-RCO IQ3_XXS GGUF と Q8_0 PLE GGUF。GSQ の重みは変換せず、DFlash2 は外部の草稿モデルとして使用した。公式の v0.2.20-poly.16 Windows CUDA パッケージを SHA-256 検証し、独立ディレクトリへ導入した。公式リリースは https://github.com/simplexai-labs/PolyStrata/releases/tag/v0.2.20-poly.16、Turing の Qwen4 MTP 修正は Issue 818 に記録されている。
+
+短いプロンプト 3 種をウォームアップ後、各 256 token を生成した。主要候補は複数回測定し、decode は completion_tokens / predicted_ms の加重値で集計した。上下文容量は設定値であり、入力がその長さまで埋まった速度を表さない。
+
+| 設定 | 加重 decode tok/s | 測定 |
+|---|---:|---:|
+| 32K、10 threads、DFlash2 | 15.14 | 6 requests |
+| 32K、6 threads、DFlash2 | 27.22 | 3 requests |
+| 32K、4 threads、DFlash2 | 26.93 | 15 requests の集計 |
+| 32K、4 threads、内蔵 MTP | 26.75 | 3 requests |
+| 32K、4 threads、draft-screen | 21.16 | 追加の 2-bit head が約 155 MiB |
+| 256K、4 threads、DFlash2 | 29.29 | 6 requests |
+| 256K、6 threads、DFlash2 | 20.11 | 3 requests |
+| 256K、4 threads、reserve 512 | 27.46 | 安全側の比較 |
+
+4 threads を 32K と 256K の共通プリセットにする。3 threads は単発では速い試行があるが、256K での再測定が不安定だった。draft-screen は GPU 上の専門家キャッシュを圧迫し、PLE direct reader は本機の SSD と短い要求では遅くなった。従って、どちらも既定値にしない。
+
+採用する値は threads=4、vramReserveMib=384、ramExpertsMib=7168、cacheBias=0.6、tailSkip=0、drafting=dflash2、prompt-batch=512、32K は kv=q8_0、256K は basinkv=1 である。256K の BasinKV 詳細値は既定値に任せる。デスクトップ GPU 負荷が高い場合は vramReserveMib=512 に上げるが、通常は速度を優先して 384 を使う。
+
+256K は health.max_context=262144 を確認し、約 2,009 token の入力で検索キーを回収して 512 token を生成した。検索は成功し、3 threads の測定で decode 22.9 tok/s だった。32K の同じ長さの入力は検索に成功し、384 MiB 予留で 14.5 tok/s、512 MiB 予留で 15.2 tok/s だった。これは満杯の 256K 品質・速度を保証する試験ではない。
+
+VRAM pressure guard は reserve 384 でも発生した。観測された専用 VRAM はおよそ 5.4–5.8 GiB、Windows SharedUsage は観測時に約 396 MiB だった。これは WDDM の予算回収と冷専門家の PCIe 転送を示すが、単独でメモリリークを示すものではない。実測ファイルはローカルの logs/poly-speed-search-results.csv と logs/poly-speed-search-20261218.md に保存した。

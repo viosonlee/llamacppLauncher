@@ -233,6 +233,16 @@ internal static class CoreUtilitiesRegression
         File.WriteAllText(Path.Combine(onlyDrafts, "draft-a.gguf"), "a");
         for (var attempt = 0; attempt < 5; attempt++)
             Equal(Path.Combine(onlyDrafts, "draft-a.gguf"), ModelPairingService.FindPairedDraftModel(plain));
+
+        var dflashDir = Path.Combine(root, "test-pair-dflash2");
+        Directory.CreateDirectory(dflashDir);
+        var dflashModel = Path.Combine(dflashDir, "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS.gguf");
+        var dflashWeights = Path.Combine(dflashDir, "DFlash2");
+        Directory.CreateDirectory(dflashWeights);
+        File.WriteAllText(dflashModel, "m");
+        File.WriteAllText(Path.Combine(dflashWeights, "config.json"), "{}");
+        File.WriteAllText(Path.Combine(dflashWeights, "model.safetensors"), "weights");
+        Equal(dflashWeights, ModelPairingService.FindPairedDraftModel(dflashModel));
     }
 
     public static void RunStrataDiagnostics()

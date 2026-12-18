@@ -49,13 +49,22 @@ public static class ModelPairingService
     }
 
     /// <summary>
-    /// Searches for a matching external MTP or speculative draft model (e.g., mtp-*.gguf) in the model's directory.
+    /// Searches for a matching external MTP, DFlash2, or speculative draft model in the model's directory.
     /// </summary>
     public static string? FindPairedDraftModel(string? modelPath)
     {
         if (string.IsNullOrWhiteSpace(modelPath) || !File.Exists(modelPath)) return null;
         var dir = Path.GetDirectoryName(modelPath);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+
+        var dflashDirectories = Directory.EnumerateDirectories(dir)
+            .Where(f => Path.GetFileName(f).Equals("DFlash2", StringComparison.OrdinalIgnoreCase)
+                     || Path.GetFileName(f).StartsWith("DFlash2-", StringComparison.OrdinalIgnoreCase))
+            .Where(f => File.Exists(Path.Combine(f, "config.json"))
+                     && File.Exists(Path.Combine(f, "model.safetensors")))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (dflashDirectories.Count > 0) return dflashDirectories[0];
 
         var candidates = Directory.EnumerateFiles(dir, "*.gguf")
             .Where(f => Path.GetFileName(f).StartsWith("mtp-", StringComparison.OrdinalIgnoreCase)

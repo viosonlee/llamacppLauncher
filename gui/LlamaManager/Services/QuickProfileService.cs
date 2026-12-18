@@ -64,13 +64,13 @@ public static class QuickProfileService
             [
                 new(QuickProfileKind.Fast32K,
                     "⚡ 32K 日常性能",
-                    "本机短提示约 30.5 tok/s · Q8 KV",
-                    "32768 上下文，Q8 KV 不使用稀疏历史；10 个线程，512 批量，预留 768 MiB 供 KV 增长。关闭专家路由偏置、尾部跳过和草稿。",
+                    "本机短提示约 27–30 tok/s · Q8 KV + DFlash2",
+                    "32768 上下文，Q8 KV，4 个线程，512 批量，预留 384 MiB，DFlash2 草稿解码和 7168 MiB 冷专家缓存。cacheBias=0.6 用于速度调优。",
                     SupportsHighMemoryLut: false, IsHighMemoryLutActive: false),
                 new(QuickProfileKind.Agent128K,
-                    "🧠 128K Agent 长上下文",
-                    "本机短提示约 31 tok/s · BasinKV",
-                    "131072 上下文，BasinKV 2048 / wht_int4；较早的 KV 保存在主机内存，长历史使用稀疏注意力。关闭路由偏置、尾部跳过和草稿。",
+                    "🧠 256K Agent 长上下文",
+                    "本机短提示约 29 tok/s · BasinKV + DFlash2",
+                    "262144 上下文，BasinKV 默认稀疏历史，4 个线程，512 批量，预留 384 MiB，DFlash2 草稿解码和 7168 MiB 冷专家缓存。",
                     SupportsHighMemoryLut: false, IsHighMemoryLutActive: false),
             ],
             QuickModelFamily.Qwen4 =>
@@ -134,15 +134,13 @@ public static class QuickProfileService
         {
             if (IsGsqWeight(modelPath))
             {
-                if (Get(p, "cacheBias") != "0" || Get(p, "tailSkip") != "0" || Get(p, "drafting") != "off"
-                    || Get(p, "coldLut") != "0" || Get(p, "threads") != "10" || Get(p, "ramExpertsMib") != "7168"
+                if (Get(p, "cacheBias") != "0.6" || Get(p, "tailSkip") != "0" || Get(p, "drafting") != "dflash2"
+                    || Get(p, "coldLut") != "0" || Get(p, "threads") != "4" || Get(p, "ramExpertsMib") != "7168"
                     || Get(p, "vramPool") != "1" || Get(p, "promptBatch") != "512")
                     return QuickProfileKind.Custom;
-                if (ctx == "32768" && Get(p, "basinkv") == "0" && Get(p, "kv") == "q8_0" && Get(p, "vramReserveMib") == "768")
+                if (ctx == "32768" && Get(p, "basinkv") == "0" && Get(p, "kv") == "q8_0" && Get(p, "vramReserveMib") == "384")
                     return QuickProfileKind.Fast32K;
-                if (ctx == "131072" && Get(p, "vramReserveMib") == "256" && Get(p, "basinkv") == "1"
-                    && Get(p, "basinkvResident") == GsqHotTokens && Get(p, "basinkvKvQuant") == GsqHistoryQuant
-                    && Get(p, "basinkvCap") == "8" && Get(p, "basinkvIndex") == "quest")
+                if (ctx == "262144" && Get(p, "vramReserveMib") == "384" && Get(p, "basinkv") == "1")
                     return QuickProfileKind.Agent128K;
                 return QuickProfileKind.Custom;
             }
@@ -220,8 +218,8 @@ public static class QuickProfileService
         // Ensure packageRoot/serveRoot/pythonPath point at the engine version proven compatible for the family.
         ApplyFamilyRuntimePaths(updated, fullModel, family, polystrataEnginesRoot);
 
-        // Common small-VRAM safeguards verified on 6 GB RTX 3060.
-        Set("vramReserveMib", gsq && profile == QuickProfileKind.Fast32K ? "768" : "256");
+        // Common small-VRAM safeguards verified on the local RTX 2060 6 GB.
+        Set("vramReserveMib", gsq ? "384" : "256");
         Set("vramPool", "1");
         Set("promptBatch", "512");
         Set("tailSkip", gsq ? "0" : "6");
@@ -230,17 +228,17 @@ public static class QuickProfileService
         Set("anthropicThinking", "model");
         Set("conversationCache", "");
         Set("deferRank", "");
-        // Measured on the 8-core Ryzen 7 5800H: 10 workers beat 8 slightly and stayed stable.
-        Set("threads", "10");
+        // Four workers kept PCIe expert transfers from competing with the GPU on the local 8-core CPU.
+        Set("threads", gsq ? "4" : "10");
         Set("batchMtp", "0");
 
         if (family == QuickModelFamily.Qwen4)
         {
             var pairedDraft = ModelPairingService.FindPairedDraftModel(fullModel) ?? "";
-            Set("cacheBias", gsq ? "0" : "0.6");
-            // Default (highMemoryLut=false): keep cold experts file-mapped on SSD + --no-draft so PrivateMemory stays ~6.8 GB.
-            Set("drafting", highMemoryLut ? "" : "off");
-            Set("draftModel", highMemoryLut ? pairedDraft : "");
+            Set("cacheBias", "0.6");
+            // GSQ uses the measured external DFlash2 drafter; other Qwen4 profiles retain their prior safe default.
+            Set("drafting", gsq ? "dflash2" : (highMemoryLut ? "" : "off"));
+            Set("draftModel", gsq || highMemoryLut ? pairedDraft : "");
             Set("mmproj", "");
             Set("reasoningEffort", "high");
             Set("attnRequant", "");
@@ -249,13 +247,13 @@ public static class QuickProfileService
 
             var shortContext = profile == QuickProfileKind.Fast32K;
             var basin = !shortContext;
-            Set("context", shortContext ? "32768" : "131072");
+            Set("context", gsq && !shortContext ? "262144" : (shortContext ? "32768" : "131072"));
             Set("kv", "q8_0");
             Set("basinkv", basin ? "1" : "0");
-            Set("basinkvResident", basin ? GsqHotTokens : "");
-            Set("basinkvCap", basin ? "8" : "");
-            Set("basinkvIndex", basin ? "quest" : "");
-            Set("basinkvKvQuant", basin ? GsqHistoryQuant : "");
+            Set("basinkvResident", basin && !gsq ? GsqHotTokens : "");
+            Set("basinkvCap", basin && !gsq ? "8" : "");
+            Set("basinkvIndex", basin && !gsq ? "quest" : "");
+            Set("basinkvKvQuant", basin && !gsq ? GsqHistoryQuant : "");
             Set("ramExpertsMib", highMemoryLut ? (shortContext ? "3584" : "2816") : "7168");
         }
         else if (family == QuickModelFamily.Inkling2)
@@ -373,6 +371,9 @@ public static class QuickProfileService
         if (!Directory.Exists(root)) return null;
         return Directory.EnumerateDirectories(root, "v0.2.20-poly.*-cuda-*")
             .Where(dir => File.Exists(Path.Combine(dir, "engine-poly", "strata-poly.exe")))
+            .Where(dir => System.Text.RegularExpressions.Regex.IsMatch(
+                Path.GetFileName(dir).Split("-cuda-", 2)[0], @"^v?\d+\.\d+\.\d+-poly\.\d+$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase))
             .Where(dir => ComparePolyVersions(Path.GetFileName(dir).Split("-cuda-", 2)[0], Qwen4MinimumVersion) >= 0)
             .OrderByDescending(dir => dir, Comparer<string>.Create(ComparePolyBundlePaths))
             .FirstOrDefault();

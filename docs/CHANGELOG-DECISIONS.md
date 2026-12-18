@@ -3,6 +3,11 @@
 按时间倒序记录影响需求或架构的变更。每条引用需求编号（见 docs/REQUIREMENTS.md）。
 普通修复不记；**改变行为、需求或取舍的**才记。
 
+## 2026-12-18
+
+- **Qwen4 GSQ-RCO の本機速度プリセットを更新**（REQ-166）：公式 PolyStrata v0.2.20-poly.16 と GSQ GGUF + DFlash2 を採用し、4 CPU threads、vramReserveMib=384、ramExpertsMib=7168、cacheBias=0.6、prompt-batch=512 を既定値にする。32K は Q8 KV、長文プロファイルは 256K BasinKV。32K の実測集計は約 26.9 tok/s、256K は約 29.3 tok/s（短い入力）で、10 threads より 4 threads が速かった。
+- **DFlash2 ディレクトリの自動ペアリングを追加**（REQ-166）：モデルと同じフォルダに DFlash2/config.json と DFlash2/model.safetensors がある場合、一クリックプリセットがこのディレクトリを draftModel として保持する。draft-*.gguf / mtp-*.gguf の既存規則は維持する。
+
 ## 2026-12-09
 
 - **Qwen4 GSQ-RCO 使用独立的 32K / 128K 方案**（REQ-166）：普通 Q8 KV 在 256 MiB 预留时无法扩容到实测的 4112 token；32K 调到 768 MiB 后通过 30550 token。128K 使用 BasinKV 2048 通过 124627 token。关闭影响专家选择的速度选项，不向 GSQ 套用旧 APEX LUT 档位。见[实测对比](engine-benchmarks.md#8-qwen4-gsq-一键预置验收)。

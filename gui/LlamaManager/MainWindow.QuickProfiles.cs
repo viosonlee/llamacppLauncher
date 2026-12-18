@@ -61,6 +61,8 @@ public partial class MainWindow
             ProfileAgent128KTitle.Text = agentDesc.Title;
             ProfileAgent128KSubtitle.Text = agentDesc.Subtitle;
             ProfileAgent128KDetail.Text = agentDesc.Detail;
+            ModelQuick128KButton.Content = agentDesc.Title.Contains("256K", StringComparison.OrdinalIgnoreCase)
+                ? "🧠 256K Agent" : "🧠 128K Agent";
 
             var accentBrush = (Brush)FindResource("AccentFillColorDefaultBrush");
             var defaultStroke = (Brush)FindResource("ControlStrokeColorDefaultBrush");
@@ -90,7 +92,7 @@ public partial class MainWindow
             {
                 QuickProfileKind.Fast32K => fastDesc.Subtitle,
                 QuickProfileKind.Agent128K => agentDesc.Subtitle,
-                _ => "点击右侧按钮一键切换 32K 极速或 128K Agent 调优方案",
+                _ => "点击右侧按钮一键切换 32K 极速或 Agent 长上下文调优方案",
             };
             QuickProfileSummaryText.Text = active switch
             {
@@ -142,7 +144,10 @@ public partial class MainWindow
         ConfigService.SaveEngineSettings(_config, "polystrata", updated);
         RebuildEngineParameters();
         RefreshQuickProfileUi();
-        LogService.Write($"已为 {Path.GetFileName(modelPath)} 应用「{(kind == QuickProfileKind.Agent128K ? "128K Agent 长上下文" : "32K 极速性能")}」{(highMemLut && QuickProfileService.IdentifyFamily(modelPath) == QuickModelFamily.Qwen4 ? "（高内存极限加速）" : "（SSD 缓存省内存模式）")}。");
+        var appliedTitle = kind == QuickProfileKind.Agent128K
+            ? QuickProfileService.DescribeProfiles(modelPath, highMemLut).Last().Title
+            : QuickProfileService.DescribeProfiles(modelPath, highMemLut).First().Title;
+        LogService.Write($"已为 {Path.GetFileName(modelPath)} 应用「{appliedTitle}」{(highMemLut && QuickProfileService.IdentifyFamily(modelPath) == QuickModelFamily.Qwen4 ? "（高内存极限加速）" : "（SSD 缓存省内存模式）")}。");
         _ = RefreshEngineAsync();
     }
 
